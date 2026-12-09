@@ -29,7 +29,8 @@ jobs:
           tests/test_trio_c3_only.py tests/test_trio_insertion.py
           tests/test_trio_phase_review.py tests/test_trio_pipeline.py
           tests/test_trio_prepare_io.py tests/test_denovo_cli.py
-          tests/test_minimum_variant_length.py
+          tests/test_minimum_variant_length.py tests/test_sv_type_retention.py
+          minisv/trio_types.py minisv/trio_prepare.py
   unit:
     runs-on: ubuntu-24.04
     steps:
