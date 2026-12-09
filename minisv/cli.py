@@ -1,8 +1,7 @@
 #!/usr/bin/env python
-import math
-
-import re
 import gzip
+import math
+import re
 import sys
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
@@ -10,15 +9,16 @@ from typing import Optional
 
 import rich_click as click
 
+from .denovo_cli import cli as denovo_group
+from .ensemble import double_strand_break, insilico_truth
 from .eval import gc_read_bed
-from .phase import extract_phase_HP, annotate_HP
+from .filtercaller import call_filtermsv, call_filterseverus, call_filtersnf
+from .io import gc_cmd_view, parseNum, write_vcf
 
 ##from .cygafcall import GafParser as cy_GafParser
 from .minisv import GafParser
-from .filtercaller import call_filterseverus, call_filtersnf, call_filtermsv
-from .io import gc_cmd_view, merge_indel_breakpoints, parseNum, write_vcf
-from .ensemble import insilico_truth, double_strand_break
-from .union import union_sv, advunion_sv, union_sv_with_tr
+from .phase import annotate_HP, extract_phase_HP
+from .union import advunion_sv, union_sv, union_sv_with_tr
 
 try:
     __version__ = version("minisv")
@@ -87,7 +87,7 @@ class EvalOpt:
     svid: str = ""
     only_readname: bool = False
     max_diff_len: int = 1000
-    gnomad_af: float = 0.01   # AF cutoff for gc_read_bed(is_gnomad=True)
+    gnomad_af: float = 0.01  # AF cutoff for gc_read_bed(is_gnomad=True)
 
 
 @click.group(help="minisv tool commands")
@@ -97,134 +97,161 @@ def cli(ctx):
     pass
 
 
-@cli.command('trio-run')
-@click.option('--manifest', required=True, type=click.Path(exists=True))
-@click.option('--output', required=True, type=click.Path())
-@click.option('--workers', default=16, type=click.IntRange(min=1))
-@click.option('--error-rate', default=.08, type=click.FloatRange(min=0,max=1,min_open=True,max_open=True))
-@click.option('--recompute-local', is_flag=True)
+@cli.command("trio-run")
+@click.option("--manifest", required=True, type=click.Path(exists=True))
+@click.option("--output", required=True, type=click.Path())
+@click.option("--workers", default=16, type=click.IntRange(min=1))
+@click.option(
+    "--error-rate",
+    default=0.08,
+    type=click.FloatRange(min=0, max=1, min_open=True, max_open=True),
+)
+@click.option("--recompute-local", is_flag=True)
 def trio_run(manifest, output, workers, error_rate, recompute_local):
     """Run family candidate filtering, sequence evidence and automatic review."""
     from .trio_pipeline import run
-    run(manifest,output,workers,error_rate,recompute_local)
+
+    run(manifest, output, workers, error_rate, recompute_local)
 
 
-@cli.command('trio-finalize')
-@click.option('--manifest', required=True, type=click.Path(exists=True))
-@click.option('--output', required=True, type=click.Path())
-@click.option('--error-rate', multiple=True, type=click.FloatRange(min=0, max=1, min_open=True, max_open=True), default=(.05, .06, .08))
-@click.option('--workers', default=16, type=click.IntRange(min=1))
+@cli.command("trio-finalize")
+@click.option("--manifest", required=True, type=click.Path(exists=True))
+@click.option("--output", required=True, type=click.Path())
+@click.option(
+    "--error-rate",
+    multiple=True,
+    type=click.FloatRange(min=0, max=1, min_open=True, max_open=True),
+    default=(0.05, 0.06, 0.08),
+)
+@click.option("--workers", default=16, type=click.IntRange(min=1))
 def trio_finalize(manifest, output, error_rate, workers):
     """Unify cached full-read trio evidence and C3 audit; emit parent-relative events."""
     from .trio_finalize import run
+
     run(manifest, output, error_rate, workers)
 
 
-@cli.command('trio-local-compare')
-@click.option('--directory', required=True, type=click.Path(exists=True))
-@click.option('--loci', required=True, type=click.Path(exists=True))
-@click.option('--output', required=True, type=click.Path())
-@click.option('--bam-manifest', type=click.Path(exists=True), help='TSV with sample and bam columns for full-read validation')
+@cli.command("trio-local-compare")
+@click.option("--directory", required=True, type=click.Path(exists=True))
+@click.option("--loci", required=True, type=click.Path(exists=True))
+@click.option("--output", required=True, type=click.Path())
+@click.option(
+    "--bam-manifest",
+    type=click.Path(exists=True),
+    help="TSV with sample and bam columns for full-read validation",
+)
 def trio_local_compare(directory, loci, output, bam_manifest):
     """Compare complete TRGT alleles and all parental transmission hypotheses."""
     from .trio_local import run_loci
+
     run_loci(directory, loci, output, bam_manifest)
 
 
-@cli.command('trio-locus-filter')
-@click.option('--vcf', required=True, type=click.Path(exists=True))
-@click.option('--bam', required=True, type=click.Path(exists=True))
-@click.option('--gsv', required=True, type=click.Path(exists=True))
-@click.option('--paf', type=click.Path(exists=True), help='Parent alignment PAF for distinguishing missing evidence from no SV signal')
-@click.option('--output', required=True, type=click.Path())
-@click.option('--audit', required=True, type=click.Path())
-@click.option('--min-count', default=3, type=click.IntRange(min=1))
-@click.option('--flank', default=100, type=click.IntRange(min=0))
-@click.option('--min-mapq', default=20, type=click.IntRange(min=0))
-@click.option('--max-diff', default=50, type=click.IntRange(min=0))
-@click.option('--ratio', default=.6, type=click.FloatRange(min=0, max=1))
+@cli.command("trio-locus-filter")
+@click.option("--vcf", required=True, type=click.Path(exists=True))
+@click.option("--bam", required=True, type=click.Path(exists=True))
+@click.option("--gsv", required=True, type=click.Path(exists=True))
+@click.option(
+    "--paf",
+    type=click.Path(exists=True),
+    help="Parent alignment PAF for distinguishing missing evidence from no SV signal",
+)
+@click.option("--output", required=True, type=click.Path())
+@click.option("--audit", required=True, type=click.Path())
+@click.option("--min-count", default=3, type=click.IntRange(min=1))
+@click.option("--flank", default=100, type=click.IntRange(min=0))
+@click.option("--min-mapq", default=20, type=click.IntRange(min=0))
+@click.option("--max-diff", default=50, type=click.IntRange(min=0))
+@click.option("--ratio", default=0.6, type=click.FloatRange(min=0, max=1))
 def trio_locus_filter(**kwargs):
     """Check read-local support; PASS is not a de novo genotype verdict."""
     from .trio_locus import filter_locus
+
     filter_locus(**kwargs)
 
 
-@cli.command('trio-trgt-candidates')
-@click.option('--indexed', is_flag=True, help='Fetch selected loci from an indexed spanning BAM')
-@click.option('--signal', required=True, type=click.Path(exists=True))
-@click.option('--spanning-bam', required=True, type=click.Path(exists=True))
-@click.option('--output', required=True, type=click.Path())
-@click.option('--audit', required=True, type=click.Path())
-@click.option('--minimum', default=50, type=click.IntRange(min=1))
+@cli.command("trio-trgt-candidates")
+@click.option(
+    "--indexed", is_flag=True, help="Fetch selected loci from an indexed spanning BAM"
+)
+@click.option("--signal", required=True, type=click.Path(exists=True))
+@click.option("--spanning-bam", required=True, type=click.Path(exists=True))
+@click.option("--output", required=True, type=click.Path())
+@click.option("--audit", required=True, type=click.Path())
+@click.option("--minimum", default=50, type=click.IntRange(min=1))
 def trio_trgt_candidates(**kwargs):
     """Build parental-delta hypotheses without using truth labels."""
     from .trio_alleles import build_candidates
+
     build_candidates(**kwargs)
 
 
 # Add the family workflow while retaining all original top-level commands.
-from .denovo_cli import cli as denovo_group
-for command, name in [(trio_run, 'run'), (trio_trgt_candidates, 'candidates'),
-                      (trio_locus_filter, 'locus-filter'), (trio_local_compare, 'local-compare'),
-                      (trio_finalize, 'finalize')]:
+for command, name in [
+    (trio_run, "run"),
+    (trio_trgt_candidates, "candidates"),
+    (trio_locus_filter, "locus-filter"),
+    (trio_local_compare, "local-compare"),
+    (trio_finalize, "finalize"),
+]:
     denovo_group.add_command(command, name)
 cli.add_command(denovo_group)
 
-#@cli.command()
-#@click.option(
+# @cli.command()
+# @click.option(
 #    "-i",
 #    "--input",
 #    required=True,
 #    type=click.Path(exists=True),
 #    help="tumor or normal sample input gaf/paf file, this is required input, if paired normal sample provided, this should be input tumor sample",
-#)
-#@click.option(
+# )
+# @click.option(
 #    "--vntr",
 #    required=False,
 #    type=click.Path(exists=True),
 #    help="optional vntr sites for flagging potential false discovery",
-#)
-#@click.option(
+# )
+# @click.option(
 #    "--cent",
 #    required=False,
 #    type=click.Path(exists=True),
 #    help="optional centromere sites for flagging potential false discovery",
-#)
-#@click.option(
+# )
+# @click.option(
 #    "--l1",
 #    required=False,
 #    type=click.Path(exists=True),
 #    help="optional L1 sequence fasta for filtering L1 elements analysis",
-#)
-#@click.option(
+# )
+# @click.option(
 #    "-r", "--support_read", required=True, type=int, help="supported read threshold"
-#)
-#@click.option("-m", "--mapq", required=True, type=int, help="read mapping quality")
-#@click.option(
+# )
+# @click.option("-m", "--mapq", required=True, type=int, help="read mapping quality")
+# @click.option(
 #    "-c", "--cpu", required=True, type=int, default=1, help="read mapping quality"
-#)
-#@click.option("-l", "--mlen", required=True, type=int, help="min indel length")
-#@click.option("-a", "--maplen", required=True, type=int, help="min mapping length")
-#@click.option(
+# )
+# @click.option("-l", "--mlen", required=True, type=int, help="min indel length")
+# @click.option("-a", "--maplen", required=True, type=int, help="min mapping length")
+# @click.option(
 #    "-n",
 #    "--normal",
 #    required=False,
 #    type=str,
 #    help="paired normal sample input gaf/paf file if tumor-only and normal-only mode, skip this option",
-#)
-#@click.option(
+# )
+# @click.option(
 #    "-p", "--prefix", required=True, type=str, help="output prefix for table and figure"
-#)
-#@click.option(
+# )
+# @click.option(
 #    "-s",
 #    "--assembly",
 #    required=True,
 #    type=str,
 #    help="assembly version, e.g., chm13graph,chm13linear,grch37graph,grch37linear,grch38graph,grch38linear",
-#)
-#@click.option("-d", "--ds", is_flag=True, help="support ds tag or not")
-#@click.option("-v", "--verbose", is_flag=True, help="verbose option for debug")
-#def getsv(
+# )
+# @click.option("-d", "--ds", is_flag=True, help="support ds tag or not")
+# @click.option("-v", "--verbose", is_flag=True, help="verbose option for debug")
+# def getsv(
 #    input: str,
 #    vntr: str,
 #    cent: str,
@@ -239,7 +266,7 @@ cli.add_command(denovo_group)
 #    ds: bool,
 #    assembly: str,
 #    verbose: bool,
-#):
+# ):
 #    """Get indel reads and merge the microhomology reads into large indels"""
 #    print("get indel...")
 #    command = " ".join(sys.argv)
@@ -365,7 +392,9 @@ def parse_centromere(b, cen):
     type=int,
     help="min min(TSD_len,polyA_len) to tag a candidate RT",
 )
-@click.option("-R", "--rt", required=False, default=1, type=int, help="minimum count for RT")
+@click.option(
+    "-R", "--rt", required=False, default=1, type=int, help="minimum count for RT"
+)
 @click.option("-a", required=False, default=100, type=int, help="maximum allele number")
 @click.option(
     "-C",
@@ -384,7 +413,16 @@ def parse_centromere(b, cen):
 )
 @click.argument("input", type=click.File("r"), required=True, nargs=1)
 def merge(
-    w: int, d: float, c: int, s: int, r: int, rt: int, a: int, allelecount: int, e: str, input
+    w: int,
+    d: float,
+    c: int,
+    s: int,
+    r: int,
+    rt: int,
+    a: int,
+    allelecount: int,
+    e: str,
+    input,
 ):
     """Usage: sort -k 1,1 -k2,2n sv.bed | gafcall merge [options] -"""
     from .merge import merge_sv
@@ -409,9 +447,7 @@ def merge(
 @click.option(
     "-l", "--svlen", required=False, default="100", type=str, help="minimum sv length"
 )
-@click.option(
-    "-s", "--size", is_flag=True, help="size stratified evaluation"
-)
+@click.option("-s", "--size", is_flag=True, help="size stratified evaluation")
 @click.option("-c", required=False, default=0, type=int, help="minimum sv counts")
 @click.option("-w", required=False, default="500", type=str, help="window size")
 @click.option(
@@ -428,12 +464,7 @@ def merge(
     type=float,
     help="minimum length ratio similarity between read SV and truthset SV",
 )
-@click.option(
-    "-M",
-    "--merge",
-    is_flag=True,
-    help="merge SV as consensus truth"
-)
+@click.option("-M", "--merge", is_flag=True, help="merge SV as consensus truth")
 @click.option(
     "-v", required=False, default=0, type=float, help="ignore VAF below FLOAT"
 )
@@ -461,6 +492,7 @@ def eval(
 ):
     """Evaluation of SV calls"""
     from .eval import eval
+
     print(svlen)
     print(merge)
     print(size)
@@ -504,20 +536,26 @@ def eval(
     type=float,
     help="minimum length ratio similarity between read SV and truthset SV",
 )
-@click.option(
-    "-M",
-    "--merge",
-    is_flag=True,
-    help="merge SV as consensus truth"
-)
+@click.option("-M", "--merge", is_flag=True, help="merge SV as consensus truth")
 @click.option(
     "-v", required=False, default=0, type=float, help="ignore VAF below FLOAT"
 )
 @click.option("-F", "--ignoreflt", is_flag=True, help="ignore VCF filter")
-@click.option("-i", "--consensusid", required=False, type=str, default="", help="consensus id file")
-@click.option("-s", "--svid", required=False, type=str, default="", help="debug one svid")
+@click.option(
+    "-i",
+    "--consensusid",
+    required=False,
+    type=str,
+    default="",
+    help="consensus id file",
+)
+@click.option(
+    "-s", "--svid", required=False, type=str, default="", help="debug one svid"
+)
 @click.option("-G", "--gt", is_flag=True, help="check GT")
-@click.option("-r", "--onlyreadname", is_flag=True, help="only filter by read name for vcf output")
+@click.option(
+    "-r", "--onlyreadname", is_flag=True, help="only filter by read name for vcf output"
+)
 @click.option("-e", is_flag=True, help="print errors")
 @click.option("-a", is_flag=True, help="print all")
 @click.argument("readidtsv", type=str, nargs=1)
@@ -544,10 +582,11 @@ def filterasm(
     msvasm,
     outstat,
     vcffile,
-    onlyreadname
+    onlyreadname,
 ):
     """Evaluation of SV calls"""
     from .filtercaller import othercaller_filterasm
+
     options = EvalOpt(
         only_readname=onlyreadname,
         min_len=parseNum(svlen),
@@ -563,7 +602,7 @@ def filterasm(
         check_gt=gt,
         merge=merge,
         ignore_flt=ignoreflt,
-        svid=svid
+        svid=svid,
     )
     othercaller_filterasm(vcffile, options, readidtsv, msvasm, outstat, consensusid)
 
@@ -594,15 +633,31 @@ def filterasm(
     "-v", required=False, default=0, type=float, help="ignore VAF below FLOAT"
 )
 @click.option("-F", "--ignoreflt", is_flag=True, help="ignore VCF filter")
-@click.option("-i", "--consensusid", required=False, type=str, default="", help="consensus id file")
-@click.option("-s", "--svid", required=False, type=str, default="", help="debug one svid")
+@click.option(
+    "-i",
+    "--consensusid",
+    required=False,
+    type=str,
+    default="",
+    help="consensus id file",
+)
+@click.option(
+    "-s", "--svid", required=False, type=str, default="", help="debug one svid"
+)
 @click.option("-G", "--gt", is_flag=True, help="check GT")
 @click.option("-e", is_flag=True, help="print errors")
 @click.option("-a", is_flag=True, help="print all")
 @click.option("--both", is_flag=True, help="drop only if both breakpoints overlap")
-@click.option("--pad", required=False, default=10, type=int, help="expand BED regions by INT bp")
-@click.option("--gnomadaf", required=False, default=0.01, type=float,
-              help="keep gnomAD-SV rows with AF >= FLOAT (default 0.01)")
+@click.option(
+    "--pad", required=False, default=10, type=int, help="expand BED regions by INT bp"
+)
+@click.option(
+    "--gnomadaf",
+    required=False,
+    default=0.01,
+    type=float,
+    help="keep gnomAD-SV rows with AF >= FLOAT (default 0.01)",
+)
 @click.argument("gnomad_bed", type=str, nargs=1)
 @click.argument("vcffile", type=str, nargs=1)
 def gnomadfilter(
@@ -628,6 +683,7 @@ def gnomadfilter(
 ):
     """Drop caller VCF calls whose breakpoint overlaps a gnomAD-SV BED region"""
     from .filtercaller import gnomad_filter
+
     options = EvalOpt(
         only_readname=False,
         min_len=parseNum(svlen),
@@ -650,9 +706,7 @@ def gnomadfilter(
 
 
 @cli.command()
-@click.option(
-    "-n", "--name", required=False, default="test", type=str, help="test"
-)
+@click.option("-n", "--name", required=False, default="test", type=str, help="test")
 @click.option(
     "-l", "--svlen", required=False, default="100", type=str, help="minimum sv length"
 )
@@ -671,24 +725,70 @@ def gnomadfilter(
 @click.option("-G", "--gt", is_flag=True, help="check GT")
 @click.option("-w", required=False, default=500, type=int, help="window size")
 @click.option("-m", required=False, default=0.6, type=float, help="min sv length ratio")
-@click.option("-b", required=False, default=None, type=str, help="union and evaluated within the high confident bed file")
-@click.option("--maskb", required=False, default=None, type=str, help="centromere bed file to mask the grch38-based sv signal")
-@click.option("--max_diff_len", required=False, default=1000, type=int, help="maximum indel length difference")
-@click.option("--vcf", type=str, nargs=4, required=True, help="Exactly 4 VCFs following the order of severus savana nanomonsv sniffles2")
-@click.option("--readid_tsv", type=str, nargs=4, required=True, help="Exactly 4 read-id TSV files corresponding to the VCFs")
+@click.option(
+    "-b",
+    required=False,
+    default=None,
+    type=str,
+    help="union and evaluated within the high confident bed file",
+)
+@click.option(
+    "--maskb",
+    required=False,
+    default=None,
+    type=str,
+    help="centromere bed file to mask the grch38-based sv signal",
+)
+@click.option(
+    "--max_diff_len",
+    required=False,
+    default=1000,
+    type=int,
+    help="maximum indel length difference",
+)
+@click.option(
+    "--vcf",
+    type=str,
+    nargs=4,
+    required=True,
+    help="Exactly 4 VCFs following the order of severus savana nanomonsv sniffles2",
+)
+@click.option(
+    "--readid_tsv",
+    type=str,
+    nargs=4,
+    required=True,
+    help="Exactly 4 read-id TSV files corresponding to the VCFs",
+)
 @click.argument("existing_workdir", nargs=1)
 @click.argument("new_workdir", nargs=1)
 def test_sv_filter(
-    name, svlen, ratio, c, uc, g,
-    ignoreflt, gt, w, m, b, maskb, max_diff_len,
-    vcf, readid_tsv,
-    existing_workdir, new_workdir
+    name,
+    svlen,
+    ratio,
+    c,
+    uc,
+    g,
+    ignoreflt,
+    gt,
+    w,
+    m,
+    b,
+    maskb,
+    max_diff_len,
+    vcf,
+    readid_tsv,
+    existing_workdir,
+    new_workdir,
 ):
     """Test different cutoffs for SV filtering with existing work directory"""
     from .filtercaller import MSVTestCutOff
+
     asm_read_cutoff = c
 
-    minisv_reads = MSVTestCutOff(vcf, readid_tsv, existing_workdir, new_workdir, asm_read_cutoff)
+    minisv_reads = MSVTestCutOff(
+        vcf, readid_tsv, existing_workdir, new_workdir, asm_read_cutoff
+    )
     min_len = parseNum(svlen)
     min_read_len = math.floor(min_len * ratio + 0.499)
     minisv_reads.extract_read_ids(b, min_len, min_read_len, c, ignoreflt, gt)
@@ -704,7 +804,7 @@ def test_sv_filter(
         min_aln_len_end=2000,
         min_aln_len_mid=50,
         name=name,
-        cen={}
+        cen={},
     )
     ##minisv_reads.parse_raw_sv_self(options)
     if maskb is not None:
@@ -715,7 +815,7 @@ def test_sv_filter(
     options.min_mapq = 5
     options.min_mapq_end = 30
 
-    for cutoff in range(int(c), int(uc)+1):
+    for cutoff in range(int(c), int(uc) + 1):
         options = EvalOpt(
             only_readname=False,
             min_len=parseNum(svlen),
@@ -731,35 +831,37 @@ def test_sv_filter(
             check_gt=False,
             merge=False,
             ignore_flt=False,
-            svid=""
+            svid="",
         )
         options.max_diff_len = max_diff_len
         minisv_reads.othercaller_filterasm(options)
 
-
     options = unionopt(
         bed=b,
         min_len=min_len,
-        read_min_count=uc, # 
+        read_min_count=uc,  #
         group_min_count=g,
         read_len_ratio=ratio,
         win_size=w,
         min_len_ratio=m,
-        print_sv=True
+        print_sv=True,
     )
     minisv_reads.union_filtered_vcf(min_read_len, options)
     minisv_reads.save_timings()
 
 
 @cli.command()
-@click.option(
-    "-n", "--name", required=False, default="test", type=str, help="test"
-)
+@click.option("-n", "--name", required=False, default="test", type=str, help="test")
 @click.option(
     "-l", "--svlen", required=False, default="100", type=str, help="minimum sv length"
 )
 @click.option(
-   "-p", "--platform", required=False, default="hifi", type=str, help="sequencing platform (default:hifi)"
+    "-p",
+    "--platform",
+    required=False,
+    default="hifi",
+    type=str,
+    help="sequencing platform (default:hifi)",
 )
 @click.option(
     "-r",
@@ -776,14 +878,49 @@ def test_sv_filter(
 @click.option("-G", "--gt", is_flag=True, help="check GT")
 @click.option("-w", required=False, default=500, type=int, help="window size")
 @click.option("-m", required=False, default=0.6, type=float, help="min sv length ratio")
-@click.option("-b", required=False, default=None, type=str, help="union and evaluated within the high confident bed file")
-@click.option("--maskb", required=False, default=None, type=str, help="centromere bed file to mask the grch38-based sv signal")
-@click.option("--max_diff_len", required=False, default=1000, type=int, help="maximum indel length difference")
+@click.option(
+    "-b",
+    required=False,
+    default=None,
+    type=str,
+    help="union and evaluated within the high confident bed file",
+)
+@click.option(
+    "--maskb",
+    required=False,
+    default=None,
+    type=str,
+    help="centromere bed file to mask the grch38-based sv signal",
+)
+@click.option(
+    "--max_diff_len",
+    required=False,
+    default=1000,
+    type=int,
+    help="maximum indel length difference",
+)
 @click.option("--mm2", required=True, default=None, type=str, help="minimap2 path")
 @click.option("--mg", required=True, default=None, type=str, help="minigraph path")
-@click.option("--output_consensus", is_flag=True, default=False, help="also write consensus_union.msv, consensus_3caller_dedup.msv, and consensus_lost_by_{l+s,l+g}.msv to workdir")
-@click.option("--vcf", type=str, nargs=4, required=True, help="Exactly 4 VCFs following the order of severus savana nanomonsv sniffles2")
-@click.option("--readid_tsv", type=str, nargs=4, required=True, help="Exactly 4 read-id TSV files corresponding to the VCFs")
+@click.option(
+    "--output_consensus",
+    is_flag=True,
+    default=False,
+    help="also write consensus_union.msv, consensus_3caller_dedup.msv, and consensus_lost_by_{l+s,l+g}.msv to workdir",
+)
+@click.option(
+    "--vcf",
+    type=str,
+    nargs=4,
+    required=True,
+    help="Exactly 4 VCFs following the order of severus savana nanomonsv sniffles2",
+)
+@click.option(
+    "--readid_tsv",
+    type=str,
+    nargs=4,
+    required=True,
+    help="Exactly 4 read-id TSV files corresponding to the VCFs",
+)
 @click.argument("bamfile", type=str, nargs=1)
 @click.argument("ref", type=str, nargs=1)
 @click.argument("hap1_denovo_ref", type=str, nargs=1)
@@ -791,10 +928,23 @@ def test_sv_filter(
 @click.argument("graph_ref", type=str, nargs=1)
 @click.argument("workdir", nargs=1)
 def sv_cross_ref_filter(
-    name, svlen, platform, ratio, c, uc, g,
-    ignoreflt, gt, w, m, b, maskb, max_diff_len,
+    name,
+    svlen,
+    platform,
+    ratio,
+    c,
+    uc,
+    g,
+    ignoreflt,
+    gt,
+    w,
+    m,
+    b,
+    maskb,
+    max_diff_len,
     output_consensus,
-    mm2, mg,
+    mm2,
+    mg,
     vcf,
     readid_tsv,
     bamfile,
@@ -802,31 +952,45 @@ def sv_cross_ref_filter(
     hap1_denovo_ref,
     hap2_denovo_ref,
     graph_ref,
-    workdir
+    workdir,
 ):
-    """use samtools + seqtk + mappy to filter somatic SV with real-time alignment breakpoint evidences to denovo assembly """
+    """use samtools + seqtk + mappy to filter somatic SV with real-time alignment breakpoint evidences to denovo assembly"""
     print(vcf)
     print(readid_tsv)
 
     assert len(vcf) == 4
     assert len(vcf) == len(readid_tsv)
 
-    #vcf = vcf[0]
-    #readid_tsv = readid_tsv[0]
+    # vcf = vcf[0]
+    # readid_tsv = readid_tsv[0]
     from .filtercaller import MinisvReads
+
     asm_read_cutoff = c
 
-    minisv_reads = MinisvReads(vcf, readid_tsv, bamfile, ref, hap1_denovo_ref, hap2_denovo_ref, graph_ref, workdir, asm_read_cutoff, platform, mm2, mg)
+    minisv_reads = MinisvReads(
+        vcf,
+        readid_tsv,
+        bamfile,
+        ref,
+        hap1_denovo_ref,
+        hap2_denovo_ref,
+        graph_ref,
+        workdir,
+        asm_read_cutoff,
+        platform,
+        mm2,
+        mg,
+    )
     min_len = parseNum(svlen)
 
     min_read_len = math.floor(min_len * ratio + 0.499)
     minisv_reads.extract_read_ids(b, min_len, min_read_len, c, ignoreflt, gt)
     minisv_reads.extract_reads()
 
-    #NOTE:svcall+l
-    #minisv_reads.align_reads_to_grch38()
-  
-    #use svcall+s
+    # NOTE:svcall+l
+    # minisv_reads.align_reads_to_grch38()
+
+    # use svcall+s
     minisv_reads.align_reads_to_self()
     minisv_reads.align_reads_to_graph()
 
@@ -841,7 +1005,7 @@ def sv_cross_ref_filter(
         min_aln_len_end=2000,
         min_aln_len_mid=50,
         name=name,
-        cen={}
+        cen={},
     )
     minisv_reads.parse_raw_sv_self(options)
     if maskb is not None:
@@ -852,18 +1016,18 @@ def sv_cross_ref_filter(
     options.min_mapq = 5
     options.min_mapq_end = 30
 
-    #minisv_reads.parse_raw_sv_grch38(options)
+    # minisv_reads.parse_raw_sv_grch38(options)
     minisv_reads.parse_raw_sv_graph(options)
 
     # only svcall + g
     #      svcall + s
     #      svcall + gs
-    #minisv_reads.isec_g(options, w)
-    #minisv_reads.isec_s(options, w)
+    # minisv_reads.isec_g(options, w)
+    # minisv_reads.isec_s(options, w)
     minisv_reads.isec_gs(options, w)
 
     print(w)
-    for cutoff in range(int(c), int(uc)+1):
+    for cutoff in range(int(c), int(uc) + 1):
         options = EvalOpt(
             only_readname=False,
             min_len=parseNum(svlen),
@@ -879,7 +1043,7 @@ def sv_cross_ref_filter(
             check_gt=False,
             merge=False,
             ignore_flt=False,
-            svid=""
+            svid="",
         )
         options.max_diff_len = max_diff_len
         minisv_reads.othercaller_filterasm(options)
@@ -887,12 +1051,12 @@ def sv_cross_ref_filter(
     options = unionopt(
         bed=b,
         min_len=min_len,
-        read_min_count=uc, #
+        read_min_count=uc,  #
         group_min_count=g,
         read_len_ratio=ratio,
         win_size=w,
         min_len_ratio=m,
-        print_sv=True
+        print_sv=True,
     )
     minisv_reads.union_filtered_vcf(min_read_len, options)
     if output_consensus:
@@ -901,14 +1065,17 @@ def sv_cross_ref_filter(
 
 
 @cli.command()
-@click.option(
-    "-n", "--name", required=False, default="test", type=str, help="test"
-)
+@click.option("-n", "--name", required=False, default="test", type=str, help="test")
 @click.option(
     "-l", "--svlen", required=False, default="100", type=str, help="minimum sv length"
 )
 @click.option(
-   "-p", "--platform", required=False, default="hifi", type=str, help="sequencing platform (default:hifi)"
+    "-p",
+    "--platform",
+    required=False,
+    default="hifi",
+    type=str,
+    help="sequencing platform (default:hifi)",
 )
 @click.option(
     "-r",
@@ -925,13 +1092,39 @@ def sv_cross_ref_filter(
 @click.option("-G", "--gt", is_flag=True, help="check GT")
 @click.option("-w", required=False, default=500, type=int, help="window size")
 @click.option("-m", required=False, default=0.6, type=float, help="min sv length ratio")
-@click.option("-b", required=False, default=None, type=str, help="union and evaluated within the high confident bed file")
-@click.option("--maskb", required=False, default=None, type=str, help="centromere bed file to mask the grch38-based sv signal")
-@click.option("--max_diff_len", required=False, default=1000, type=int, help="maximum indel length difference")
+@click.option(
+    "-b",
+    required=False,
+    default=None,
+    type=str,
+    help="union and evaluated within the high confident bed file",
+)
+@click.option(
+    "--maskb",
+    required=False,
+    default=None,
+    type=str,
+    help="centromere bed file to mask the grch38-based sv signal",
+)
+@click.option(
+    "--max_diff_len",
+    required=False,
+    default=1000,
+    type=int,
+    help="maximum indel length difference",
+)
 @click.option("--mm2", required=True, default=None, type=str, help="minimap2 path")
 @click.option("--mg", required=True, default=None, type=str, help="minigraph path")
-@click.option("--vcf", type=str, nargs=1, required=True, help="Customized sv calling from sniffles2 that map SV to read names")
-@click.option("--readid_tsv", type=str, nargs=1, required=True, help="the same as --vcf")
+@click.option(
+    "--vcf",
+    type=str,
+    nargs=1,
+    required=True,
+    help="Customized sv calling from sniffles2 that map SV to read names",
+)
+@click.option(
+    "--readid_tsv", type=str, nargs=1, required=True, help="the same as --vcf"
+)
 @click.argument("bamfile", type=str, nargs=1)
 @click.argument("ref", type=str, nargs=1)
 @click.argument("dad_hap1_denovo_ref", type=str, nargs=1)
@@ -940,9 +1133,22 @@ def sv_cross_ref_filter(
 @click.argument("mom_hap2_denovo_ref", type=str, nargs=1)
 @click.argument("workdir", nargs=1)
 def sv_trio_filter(
-    name, svlen, platform, ratio, c, uc, g,
-    ignoreflt, gt, w, m, b, maskb, max_diff_len,
-    mm2, mg,
+    name,
+    svlen,
+    platform,
+    ratio,
+    c,
+    uc,
+    g,
+    ignoreflt,
+    gt,
+    w,
+    m,
+    b,
+    maskb,
+    max_diff_len,
+    mm2,
+    mg,
     vcf,
     readid_tsv,
     bamfile,
@@ -951,30 +1157,45 @@ def sv_trio_filter(
     dad_hap2_denovo_ref,
     mom_hap1_denovo_ref,
     mom_hap2_denovo_ref,
-    workdir
+    workdir,
 ):
-    """use samtools + seqtk + mappy to filter somatic SV with real-time alignment breakpoint evidences to denovo assembly """
+    """use samtools + seqtk + mappy to filter somatic SV with real-time alignment breakpoint evidences to denovo assembly"""
     print(vcf)
     print(readid_tsv)
 
-    #vcf = vcf[0]
-    #readid_tsv = readid_tsv[0]
+    # vcf = vcf[0]
+    # readid_tsv = readid_tsv[0]
     from .filtercaller import MinisvReadsTrio
+
     asm_read_cutoff = c
 
-    minisv_reads = MinisvReadsTrio(vcf, readid_tsv, bamfile, ref, dad_hap1_denovo_ref, dad_hap2_denovo_ref, mom_hap1_denovo_ref, mom_hap2_denovo_ref, workdir, asm_read_cutoff, platform, mm2, mg)
+    minisv_reads = MinisvReadsTrio(
+        vcf,
+        readid_tsv,
+        bamfile,
+        ref,
+        dad_hap1_denovo_ref,
+        dad_hap2_denovo_ref,
+        mom_hap1_denovo_ref,
+        mom_hap2_denovo_ref,
+        workdir,
+        asm_read_cutoff,
+        platform,
+        mm2,
+        mg,
+    )
     min_len = parseNum(svlen)
 
     min_read_len = math.floor(min_len * ratio + 0.499)
     minisv_reads.extract_read_ids(b, min_len, min_read_len, c, ignoreflt, gt)
     minisv_reads.extract_reads()
 
-    #NOTE:svcall+l
-    #minisv_reads.align_reads_to_grch38()
-  
-    #use svcall+s
+    # NOTE:svcall+l
+    # minisv_reads.align_reads_to_grch38()
+
+    # use svcall+s
     minisv_reads.align_reads_to_self()
-    #minisv_reads.align_reads_to_graph()
+    # minisv_reads.align_reads_to_graph()
 
     # getsv options
     options = opt(
@@ -987,25 +1208,25 @@ def sv_trio_filter(
         min_aln_len_end=2000,
         min_aln_len_mid=50,
         name=name,
-        cen={}
+        cen={},
     )
     minisv_reads.parse_raw_sv_self(options)
 
     options.min_mapq = 5
     options.min_mapq_end = 30
 
-    #minisv_reads.parse_raw_sv_grch38(options)
-    #minisv_reads.parse_raw_sv_graph(options)
+    # minisv_reads.parse_raw_sv_grch38(options)
+    # minisv_reads.parse_raw_sv_graph(options)
 
     # only svcall + g
     #      svcall + s
     #      svcall + gs
-    #minisv_reads.isec_g(options, w)
-    #minisv_reads.isec_s(options, w)
-    #minisv_reads.isec_gs(options, w)
+    # minisv_reads.isec_g(options, w)
+    # minisv_reads.isec_s(options, w)
+    # minisv_reads.isec_gs(options, w)
 
     print(w)
-    for cutoff in range(int(c), int(uc)+1):
+    for cutoff in range(int(c), int(uc) + 1):
         options = EvalOpt(
             only_readname=False,
             min_len=parseNum(svlen),
@@ -1021,7 +1242,7 @@ def sv_trio_filter(
             check_gt=False,
             merge=False,
             ignore_flt=False,
-            svid=""
+            svid="",
         )
         options.max_diff_len = max_diff_len
         minisv_reads.othercaller_filterasm(options)
@@ -1029,7 +1250,7 @@ def sv_trio_filter(
     ####options = unionopt(
     ####    bed=b,
     ####    min_len=min_len,
-    ####    read_min_count=uc, # 
+    ####    read_min_count=uc, #
     ####    group_min_count=g,
     ####    read_len_ratio=ratio,
     ####    win_size=w,
@@ -1062,12 +1283,7 @@ def sv_trio_filter(
     type=float,
     help="minimum length ratio similarity between read SV and truthset SV",
 )
-@click.option(
-    "-M",
-    "--merge",
-    is_flag=True,
-    help="merge SV as consensus truth"
-)
+@click.option("-M", "--merge", is_flag=True, help="merge SV as consensus truth")
 @click.option(
     "-v", required=False, default=0, type=float, help="ignore VAF below FLOAT"
 )
@@ -1129,23 +1345,29 @@ class viewopt:
 @click.option("-ignoreflt", is_flag=True, help="ignore FILTER field in VCF")
 @click.option("-gt", is_flag=True, help="check GT in VCF")
 @click.option("-c", "--count", default=0, type=int, help="minimum count")
-@click.option("-C", "--countlong", is_flag=True, help="count 20kb,100kb,1Mb and translocations")
+@click.option(
+    "-C", "--countlong", is_flag=True, help="count 20kb,100kb,1Mb and translocations"
+)
 @click.option(
     "-b", required=False, type=click.Path(exists=True), help="restricted bed file"
 )
 @click.argument("input", nargs=-1)
-def view(minlen: int, ignoreflt: bool, gt: bool, countlong: bool, count: int, b: str, input):
+def view(
+    minlen: int, ignoreflt: bool, gt: bool, countlong: bool, count: int, b: str, input
+):
     opt = viewopt(
-        min_read_len=minlen, ignore_flt=ignoreflt, check_gt=gt, count_long=countlong, bed=b,
-        min_count=count
+        min_read_len=minlen,
+        ignore_flt=ignoreflt,
+        check_gt=gt,
+        count_long=countlong,
+        bed=b,
+        min_count=count,
     )
     gc_cmd_view(opt, input)
 
 
 @cli.command(context_settings={"ignore_unknown_options": True})
-@click.option(
-    "-w", required=False, default=1000, type=int, help="window size"
-)
+@click.option("-w", required=False, default=1000, type=int, help="window size")
 @click.argument("gsvs", type=click.Path(), nargs=-1, required=True)
 def isec(w, gsvs):
     """Usage: minisv isec base.gsv alt.gsv [...]"""
@@ -1155,7 +1377,7 @@ def isec(w, gsvs):
     # file as filter
     for gsv in gsvs[1:]:
         h = {}
-        with gzip.open(gsv, 'rt') as gsv_file:
+        with gzip.open(gsv, "rt") as gsv_file:
             for line in gsv_file:
                 t = line.strip().split("\t")
                 if re.match(r"[><]", t[2]):
@@ -1171,7 +1393,7 @@ def isec(w, gsvs):
     # g: [{readname:[sv_dict]}]
 
     # file to be filtered
-    with gzip.open(gsvs[0], 'rt') as base_gsv:
+    with gzip.open(gsvs[0], "rt") as base_gsv:
         for line in base_gsv:
             t = line.strip().split("\t")
             if re.match(r"[><]", t[2]):
@@ -1199,7 +1421,6 @@ def isec(w, gsvs):
 
             if n_found == len(g):
                 print(line.strip())
-                    
 
 
 @cli.command()
@@ -1228,14 +1449,12 @@ def vcf(input):
 @cli.command()
 @click.argument("input", type=click.File("r"), default=sys.stdin)
 def genvcf(input):
-    options = None
-    write_vcf(options, input)
+    write_vcf(None, input)
 
 
 @cli.command()
 @click.argument("input", type=click.File("r"), default=sys.stdin)
 def extracthp(input):
-    options = None
     extract_phase_HP(input)
 
 
@@ -1271,38 +1490,29 @@ def filtersnf(snfvcf, msvasm, outstat):
 
 
 @cli.command()
-@click.option(
-    "-t",
-    required=False,
-    default=1,
-    type=int,
-    help="tumor vcf sample index"
-)
-@click.option(
-    "-n",
-    required=False,
-    default=2,
-    type=int,
-    help="normal vcf sample index"
-)
+@click.option("-t", required=False, default=1, type=int, help="tumor vcf sample index")
+@click.option("-n", required=False, default=2, type=int, help="normal vcf sample index")
 @click.argument("snfvcf", type=str, nargs=1)
 def snfpair(snfvcf, t, n):
     t_index = t
     n_index = n
-    with gzip.open(snfvcf, 'rt') as inf:
+    with gzip.open(snfvcf, "rt") as inf:
         for line in inf:
             if line[0].startswith("#"):
                 print(line.strip())
                 continue
             t = line.strip().split("\t")
-            sn = t[8+n_index].split(':')
-            st = t[8+t_index].split(':')
-            fmt = t[8].split(':')
+            sn = t[8 + n_index].split(":")
+            st = t[8 + t_index].split(":")
+            fmt = t[8].split(":")
             for i in range(len(fmt)):
-                if fmt[i] == "DV" and int(st[i]) > 0 and (sn[i] == "NA" or int(sn[i]) == 0):
+                if (
+                    fmt[i] == "DV"
+                    and int(st[i]) > 0
+                    and (sn[i] == "NA" or int(sn[i]) == 0)
+                ):
                     print(line.strip())
                     continue
-         
 
 
 @cli.command()
@@ -1406,10 +1616,13 @@ def ensembleunion(msvunion):
     insilico_truth(msvunion)
 
 
-
 @cli.command()
-@click.option("-b", required=False, default=None, type=str, help="evaluated within the bed file")
-@click.option("-l", required=False, default=100, type=int, help="minimum length")
+@click.option(
+    "-b", required=False, default=None, type=str, help="evaluated within the bed file"
+)
+@click.option(
+    "-l", "min_len", required=False, default=100, type=int, help="minimum length"
+)
 @click.option("-c", required=False, default=5, type=int, help="min read count")
 @click.option("-g", required=False, default=5, type=int, help="min group read count")
 @click.option("-r", required=False, default=0.8, type=float, help="read length ratio")
@@ -1417,19 +1630,16 @@ def ensembleunion(msvunion):
 @click.option("-m", required=False, default=0.6, type=float, help="min sv length ratio")
 @click.option("-p", is_flag=True, help="print union of sv calls or not")
 @click.argument("filename", nargs=-1, required=True)
-def union(
-    b, l, c, g, r, w, m, p, filename
-):
-
+def union(b, min_len, c, g, r, w, m, p, filename):
     options = unionopt(
         bed=b,
-        min_len=l,
+        min_len=min_len,
         read_min_count=c,
         group_min_count=g,
         read_len_ratio=r,
         win_size=w,
         min_len_ratio=m,
-        print_sv=p
+        print_sv=p,
     )
 
     read_min_len = math.floor(options.min_len * options.read_len_ratio + 0.499)
@@ -1437,42 +1647,61 @@ def union(
 
 
 @cli.command()
-@click.option("-b", required=False, default=None, type=str, help="evaluated within the bed file")
-@click.option("-l", required=False, default=100, type=int, help="minimum length")
+@click.option(
+    "-b", required=False, default=None, type=str, help="evaluated within the bed file"
+)
+@click.option(
+    "-l", "min_len", required=False, default=100, type=int, help="minimum length"
+)
 @click.option("-c", required=False, default=2, type=int, help="min read count")
 @click.option("-g", required=False, default=5, type=int, help="min group read count")
 @click.option("-r", required=False, default=0.8, type=float, help="read length ratio")
 @click.option("-w", required=False, default=500, type=int, help="window size")
 @click.option("-m", required=False, default=0.6, type=float, help="min sv length ratio")
 @click.option("-p", is_flag=True, help="print union of sv calls or not")
-@click.option("-u", is_flag=True, help="take only one sv call for one group of svs that has maximum read count from assembly")
-@click.option('--input1', '-i1', type=click.Path(exists=True), multiple=True, help='List of SV call files')
-@click.option('--input2', '-i2', type=click.Path(exists=True), multiple=True, help='List of read ids for the SV call files')
+@click.option(
+    "-u",
+    is_flag=True,
+    help="take only one sv call for one group of svs that has maximum read count from assembly",
+)
+@click.option(
+    "--input1",
+    "-i1",
+    type=click.Path(exists=True),
+    multiple=True,
+    help="List of SV call files",
+)
+@click.option(
+    "--input2",
+    "-i2",
+    type=click.Path(exists=True),
+    multiple=True,
+    help="List of read ids for the SV call files",
+)
 @click.argument("asmgsv", nargs=1, required=True)
-def advunion(
-    b, l, c, g, r, w, m, p, u,
-    input1,
-    input2, 
-    asmgsv
-):
+def advunion(b, min_len, c, g, r, w, m, p, u, input1, input2, asmgsv):
     options = unionopt(
         bed=b,
-        min_len=l,
+        min_len=min_len,
         read_min_count=c,
         group_min_count=g,
         read_len_ratio=r,
         win_size=w,
         min_len_ratio=m,
         print_sv=p,
-        collapsed=u
+        collapsed=u,
     )
     read_min_len = math.floor(options.min_len * options.read_len_ratio + 0.499)
     advunion_sv(input2, input1, asmgsv, read_min_len, options)
 
 
 @cli.command()
-@click.option("-b", required=False, default=None, type=str, help="evaluated within the bed file")
-@click.option("-l", required=False, default=100, type=int, help="minimum length")
+@click.option(
+    "-b", required=False, default=None, type=str, help="evaluated within the bed file"
+)
+@click.option(
+    "-l", "min_len", required=False, default=100, type=int, help="minimum length"
+)
 @click.option("-c", required=False, default=2, type=int, help="min read count")
 @click.option("-g", required=False, default=5, type=int, help="min group read count")
 @click.option("-r", required=False, default=0.8, type=float, help="read length ratio")
@@ -1480,19 +1709,16 @@ def advunion(
 @click.option("-m", required=False, default=0.6, type=float, help="min sv length ratio")
 @click.option("-p", is_flag=True, help="print union of sv calls or not")
 @click.argument("filename", nargs=-1)
-def union_tr(
-    b, l, c, g, r, w, m, p, filename
-):
-
+def union_tr(b, min_len, c, g, r, w, m, p, filename):
     options = unionopt(
         bed=b,
-        min_len=l,
+        min_len=min_len,
         read_min_count=c,
         group_min_count=g,
         read_len_ratio=r,
         win_size=w,
         min_len_ratio=m,
-        print_sv=p
+        print_sv=p,
     )
 
     read_min_len = math.floor(options.min_len * options.read_len_ratio + 0.499)
