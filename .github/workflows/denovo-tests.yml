@@ -19,6 +19,8 @@ jobs:
           tests/test_trgt_hypotheses.py tests/test_trio_candidate_inputs.py
           tests/test_trio_vcf.py docs/DENOVO_FEATURES.md
           .github/scripts/check_regressions.py
+          minisv/trio_io.py minisv/trio_locus.py
+          tests/test_trio_locus.py tests/test_trio_encoded_reads.py
   unit:
     runs-on: ubuntu-24.04
     steps:

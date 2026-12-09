@@ -37,3 +37,9 @@ The merged VCF preserves ALT/contig declarations and is coordinate-sorted.
 F01 has independent API and indexed-BAM integration tests. Review and land F01
 with its first downstream consumer F02 as a coordinated sequence; F02 depends
 on this candidate and molecule-encoding contract.
+
+## F02: Read-local C3 evidence and complete molecule extraction
+
+Branch: `feature/02-read-locus`. Depends on `feature/01-trgt-candidates`.
+
+Modules: `trio_locus.py`, `trio_io.py`.
