@@ -21,6 +21,15 @@ jobs:
           .github/scripts/check_regressions.py
           minisv/trio_io.py minisv/trio_locus.py
           tests/test_trio_locus.py tests/test_trio_encoded_reads.py
+          minisv/trio_finalize.py minisv/trio_local.py minisv/trio_review.py
+          minisv/trio_c3_only.py minisv/trio_insertion.py
+          minisv/trio_phase_review.py minisv/trio_pipeline.py
+          minisv/denovo_cli.py minisv/__main__.py minisv/cli.py
+          tests/test_trio_finalize.py tests/test_trio_local.py
+          tests/test_trio_c3_only.py tests/test_trio_insertion.py
+          tests/test_trio_phase_review.py tests/test_trio_pipeline.py
+          tests/test_trio_prepare_io.py tests/test_denovo_cli.py
+          tests/test_minimum_variant_length.py
   unit:
     runs-on: ubuntu-24.04
     steps:
@@ -31,6 +40,10 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install . pytest==8.3.5
+      - run: |
+          curl -fL --retry 3 https://github.com/lh3/minimap2/releases/download/v2.31/minimap2-2.31_x64-linux.tar.bz2 -o /tmp/mm2.tar.bz2
+          tar -xjf /tmp/mm2.tar.bz2 -C /tmp
+          sudo install /tmp/minimap2-2.31_x64-linux/minimap2 /usr/local/bin/minimap2
       - name: Candidate unit and indexed BAM integration tests
         run: python -m pytest tests/test_trgt_hypotheses.py tests/test_trio_*.py -q
       - name: Existing Python regression suite
@@ -43,3 +56,17 @@ jobs:
         with:
           name: regression-reports
           path: regression-reports/*.xml
+  integration:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          curl -fL --retry 3 https://github.com/lh3/minimap2/releases/download/v2.31/minimap2-2.31_x64-linux.tar.bz2 -o /tmp/mm2.tar.bz2
+          tar -xjf /tmp/mm2.tar.bz2 -C /tmp
+          sudo install /tmp/minimap2-2.31_x64-linux/minimap2 /usr/local/bin/minimap2
+      - run: python -m pip install . pytest==8.3.5
+      - run: python -m pytest tests/test_trio_pipeline.py tests/test_trio_prepare_io.py tests/test_denovo_cli.py tests/test_minimum_variant_length.py -q
+      - run: minisv denovo --help && minisv extract --help
