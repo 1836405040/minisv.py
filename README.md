@@ -84,7 +84,7 @@ Minisv seamlessly works with PAF or GAF (graph PAF) formats. It
 use `-cxmap-hifi -s50 --ds` for HiFi reads and `-cxlr:hq` for ONT reads. The minimap2 option for Nanopore
 reads varies with the read error rate.
 
-Getting the reference genomes, 
+Getting the reference genomes,
 
 ```sh
 wget -c ftp://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/001/405/GCA_000001405.15_GRCh38/seqs_for_alignment_pipelines.ucsc_ids/GCA_000001405.15_GRCh38_no_alt_analysis_set.fna.gz
@@ -152,7 +152,7 @@ calling modes in three steps:
 2. Intersect candidate SVs extracted from multiple alignment files with `isec`.
    You can skip this step if you use one reference genome only, but you would
    lose the key advantage of minisv. The first two steps are shared by all
-   calling modes, though the input alignments may be different. 
+   calling modes, though the input alignments may be different.
 
 3. Call SVs supported by multiple reads using `merge`. This command counts the
    number of supporting reads for each sample. You can filter out SVs supported
@@ -355,18 +355,18 @@ RP  110  18   0.1636  C2
 Here the false negative rate (RN) for *C1* is 11.6% and the false positive rate
 (RP) is 5.0% based on the definition above.
 
-Another way of SV evaluation is to count the true positive and false negative using `union` result of ensembled SV call set, 
+Another way of SV evaluation is to count the true positive and false negative using `union` result of ensembled SV call set,
 
 ```sh
 # k8 javascript
 minisv.js union -c 5 -b minisv.py/data/hs38.reg.bed severus_asm.vcf msv_filter.msv sanava_asm.vcf nanomonsv_asm.vcf > ensemble.vcf
-# python 
+# python
 minisv union -c 5 -b minisv.py/data/hs38.reg.bed severus_asm.vcf msv_filter.msv sanava_asm.vcf nanomonsv_asm.vcf > ensemble.vcf
 ```
 
 
 This will output the supported SV number for each combination of SV callers, the first column is the binary vector for the appearance of
-each caller as in the same order of `union` input, the second caller show the number of SVs, e.g., 1000 row means Severus uniquely reports 
+each caller as in the same order of `union` input, the second caller show the number of SVs, e.g., 1000 row means Severus uniquely reports
 16 SVs.
 
 ```txt
@@ -433,7 +433,7 @@ We first extracted the somatic SVs from the Sniffles2,
 minisv snfpair -n 2 -t 1 grch38_multi.vcf.gz  > snf2.vcf
 ```
 
-Then, given the GRCh38-based vcf and their corresponding readnames files from the Severus, SAVANA, nanomonsv, Sniffles2, the filtering pipeline sequentially extracts somatic reads from the bam, identify SV signal from realignment to de novo assembly[hifiasm][hifiasm] and pangenome[mg-zenodo][mg-zenodo], and generate consensus SV calls from the Severus, SAVANA, nanomonsv after filtering by multiple references. 
+Then, given the GRCh38-based vcf and their corresponding readnames files from the Severus, SAVANA, nanomonsv, Sniffles2, the filtering pipeline sequentially extracts somatic reads from the bam, identify SV signal from realignment to de novo assembly[hifiasm][hifiasm] and pangenome[mg-zenodo][mg-zenodo], and generate consensus SV calls from the Severus, SAVANA, nanomonsv after filtering by multiple references.
 
 ```sh
 minisv sv-cross-ref-filter --maskb minisv/data/hg38.cen-mask.bed  --mm2 minimap2_path --mg minigraph_path -b minisv/data/hs38.reg.bed --vcf severus_somatic.vcf savana_grch38_T_tag.classified.somatic.vcf nanomonsv_grch38_tnpair.vcf snf2.vcf --readid_tsv severus_read_ids.csv savana_grch38_T_tag.sv_breakpoints_read_support.tsv nanomonsv_grch38_parse.nanomonsv.supporting_read.txt snf2.vcf grch38.cram grch38.fa asm.bp.hap1.fa.gz asm.bp.hap2.fa.gz CHM13-464.gfa.gz output_folder
