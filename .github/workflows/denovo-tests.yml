@@ -21,7 +21,15 @@ jobs:
           .github/scripts/check_regressions.py
           minisv/trio_io.py minisv/trio_locus.py
           tests/test_trio_locus.py tests/test_trio_encoded_reads.py
-          minisv/trio_pipeline.py tests/test_trio_pipeline.py
+          minisv/trio_finalize.py minisv/trio_local.py minisv/trio_review.py
+          minisv/trio_c3_only.py minisv/trio_insertion.py
+          minisv/trio_phase_review.py minisv/trio_pipeline.py
+          minisv/denovo_cli.py minisv/__main__.py minisv/cli.py
+          tests/test_trio_finalize.py tests/test_trio_local.py
+          tests/test_trio_c3_only.py tests/test_trio_insertion.py
+          tests/test_trio_phase_review.py tests/test_trio_pipeline.py
+          tests/test_trio_prepare_io.py tests/test_denovo_cli.py
+          tests/test_minimum_variant_length.py
   unit:
     runs-on: ubuntu-24.04
     steps:
