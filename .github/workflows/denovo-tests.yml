@@ -29,7 +29,8 @@ jobs:
           tests/test_trio_c3_only.py tests/test_trio_insertion.py
           tests/test_trio_phase_review.py tests/test_trio_pipeline.py
           tests/test_trio_prepare_io.py tests/test_denovo_cli.py
-          tests/test_minimum_variant_length.py
+          tests/test_minimum_variant_length.py tests/test_sv_type_retention.py
+          minisv/trio_types.py minisv/trio_prepare.py
   unit:
     runs-on: ubuntu-24.04
     steps:
@@ -68,5 +69,5 @@ jobs:
           tar -xjf /tmp/mm2.tar.bz2 -C /tmp
           sudo install /tmp/minimap2-2.31_x64-linux/minimap2 /usr/local/bin/minimap2
       - run: python -m pip install . pytest==8.3.5
-      - run: python -m pytest tests/test_trio_pipeline.py tests/test_trio_prepare_io.py tests/test_denovo_cli.py tests/test_minimum_variant_length.py -q
+      - run: python -m pytest tests/test_trio_pipeline.py tests/test_trio_prepare_io.py tests/test_denovo_cli.py tests/test_minimum_variant_length.py tests/test_sv_type_retention.py -q
       - run: minisv denovo --help && minisv extract --help
