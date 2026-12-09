@@ -448,9 +448,16 @@ def run(manifest, output, workers=16, rate=0.08, recompute_local=False):
             out,
         )
         reviewed.extend(c3_only)
+        from .trio_structural import review_pending
+
+        state(out, "STRUCTURAL_JUNCTION_REVIEW", records=len(pending_records))
+        structural = review_pending(pending_records, config, workers, out, rate)
+        reviewed.extend(structural)
         for event in reviewed:
             event["variant_class"] = (
-                "de_novo_SV" if abs(event["delta"]) >= 50 else "de_novo_indel"
+                "de_novo_SV"
+                if event["type"] in ("INV", "DUP", "BND") or abs(event["delta"]) >= 50
+                else "de_novo_indel"
             )
         with (out / "strict_reviewed.jsonl").open("w") as target:
             for event in reviewed:
@@ -489,6 +496,7 @@ def run(manifest, output, workers=16, rate=0.08, recompute_local=False):
             for event in reviewed:
                 target.write(json.dumps(event) + "\n")
         summary = dict(
+            structural_reviewed_events=len(structural),
             structural_pending_records=len(pending_records),
             structural_pending_types=dict(Counter(e["type"] for e in pending_records)),
             rule_pass_events=len(selected),
