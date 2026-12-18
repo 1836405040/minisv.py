@@ -118,3 +118,12 @@ def test_assembly_projection_rejects_gap_boundary_and_invalid_span():
     assert project_target(f, 500) == 534
     f[8] = "999"
     assert project_target(f, 500) is None
+
+
+def test_distinct_insertions_preserve_source_ids(tmp_path):
+    job = fixture(tmp_path)
+    job[0]["event_id"] = "original"
+    first = review_insertion(job)
+    job[0]["alt"] = job[0]["ref"] + "C" * 34
+    assert review_insertion(job)["event_id"] != first["event_id"]
+    assert first["c3_event_ids"] == ["original"]

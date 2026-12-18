@@ -77,6 +77,31 @@ def review_deletion(job):
             result["audit_flags"].append("REFERENCE_INTERVAL_UNAVAILABLE")
             result["tier"] = "INSUFFICIENT_OR_CONFLICTING_EVIDENCE"
             return result
+        for call in calls:
+            allele = call.get("alt", "<DEL>").upper()
+            reference_bases = call.get("ref", "N").upper()
+            position = call["pos0"]
+            if (
+                position < 0
+                or (
+                    reference_bases != "N"
+                    and fasta.fetch(
+                        chrom, position, position + len(reference_bases)
+                    ).upper()
+                    != reference_bases
+                )
+                or (
+                    allele != "<DEL>"
+                    and (
+                        len(allele) != 1
+                        or not reference_bases.startswith(allele)
+                        or len(reference_bases) - 1 != call["length"]
+                    )
+                )
+            ):
+                result["audit_flags"].append("DELETION_REPRESENTATION_UNRESOLVED")
+                result["tier"] = "INSUFFICIENT_OR_CONFLICTING_EVIDENCE"
+                return result
         ref = fasta.fetch(chrom, left, right).upper()
     alt = ref[: start - left] + ref[end - left :]
     result["reference_allele"] = ref

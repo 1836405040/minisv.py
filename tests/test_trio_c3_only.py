@@ -105,3 +105,11 @@ def test_sex_chromosome_requires_ploidy_review(tmp_path):
     result = review_deletion((calls("chrX"), ref, bams, 0.08, "family"))
     assert result["tier"] == "INSUFFICIENT_OR_CONFLICTING_EVIDENCE"
     assert "PLOIDY_NOT_VALIDATED" in result["audit_flags"]
+
+
+def test_concrete_deletion_must_match_reference(tmp_path):
+    ref, bams = fixture(tmp_path)
+    records = calls()
+    records[0].update(ref="AC", alt="A")
+    result = review_deletion((records, ref, bams, 0.08, "family"))
+    assert "DELETION_REPRESENTATION_UNRESOLVED" in result["audit_flags"]
