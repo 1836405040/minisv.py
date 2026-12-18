@@ -20,7 +20,14 @@ from .trio_local import compare_locus, file_component, full_read_evidence
 from .trio_locus import candidate_region, filter_locus
 from .trio_prepare import prepare_candidates
 from .trio_review import assign_tiers, review
-from .trio_vcf import decode_info_value, read_names
+from .trio_types import partition_for_review
+from .trio_vcf import (
+    bam_input_paths,
+    decode_info_value,
+    read_names,
+    staged_outputs,
+    validate_output_paths,
+)
 
 
 def state(out, stage, **values):
@@ -113,13 +120,60 @@ def review_c3_only(c3, config, children, rate, workers, out):
 
 def run_c3(child, config, out, threads):
     """Reuse explicit evidence or align complete candidate molecules to parents."""
-    if child.get("c3_vcf"):
-        return child["c3_vcf"]
+    pending = out / "structural_pending.jsonl"
+    normalized = out / "c3_supported_input.vcf"
+    source = child.get("c3_vcf") or child["candidate_vcf"]
+    inputs = [
+        child[key]
+        for key in ("c3_vcf", "candidate_vcf", "parent_paf", "parent_gsv")
+        if child.get(key)
+    ]
+    if child.get("bam"):
+        inputs.extend(bam_input_paths(child["bam"]))
+    inputs.extend(config.get("parent_assemblies", []))
+    outputs = [normalized, pending]
+    cached = child.get("c3_vcf")
+    if cached and child.get("candidate_vcf"):
+        outputs.append(out / "candidate_supported_input.vcf")
+    if not cached:
+        names = [
+            "legacy_C3.vcf",
+            "legacy_C3.stat",
+            "locus_C3.vcf",
+            "locus_C3.audit.tsv",
+        ]
+        if not child.get("parent_paf"):
+            names.extend(
+                [
+                    "child_reads.fq.gz",
+                    "extraction.json",
+                    "parents.fa",
+                    "parents.paf.gz",
+                    "alignment_command.json",
+                    "minimap2.log",
+                ]
+            )
+        if not child.get("parent_gsv"):
+            names.append("parents.gsv.gz")
+        outputs.extend(out / name for name in names)
+    validate_output_paths(inputs, outputs)
+    if cached and child.get("candidate_vcf"):
+        with staged_outputs(*outputs) as (first, combined, second):
+            partition_for_review(source, first, combined, append=False)
+            partition_for_review(child["candidate_vcf"], second, combined)
+    else:
+        count = partition_for_review(source, normalized, pending, append=False)
+        if not cached and count:
+            return _align_c3(child, config, out, threads, normalized)
+    return str(normalized)
+
+
+def _align_c3(child, config, out, threads, normalized):
     from .cli import EvalOpt, opt
     from .filtercaller import othercaller_filterasm
     from .read_parser import load_reads
 
-    vcf = child["candidate_vcf"]
+    vcf = str(normalized)
     minimum = config.get("minimum_variant_length", 50)
     paf, gsv = child.get("parent_paf"), child.get("parent_gsv")
     if not paf:
@@ -207,6 +261,10 @@ def c3_events(sample, vcf, local_paths):
         catalog.append((*catalog_interval(data), data["trid"]))
     groups = {}
     for a, info in read_records(vcf):
+        if info.get("SVTYPE") not in ("INS", "DEL"):
+            raise ValueError(
+                "Route structural records through partition_for_review before c3_events"
+            )
         names = sorted(read_names(info))
         basis = info.get("DELTA_BASIS", info.get("SVLEN_SOURCE", "REFERENCE"))
         key = (a[0], a[1], a[3], a[4], info["SVTYPE"], info["SVLEN"], basis)
@@ -399,6 +457,16 @@ def run(manifest, output, workers=16, rate=0.08, recompute_local=False):
                     Path(local_dirs[child["sample"]]).glob("*.json"),
                 )
             )
+        pending_records = []
+        for child in config["children"]:
+            path = out / child["sample"] / "structural_pending.jsonl"
+            pending_records.extend(
+                dict(json.loads(line), sample=child["sample"])
+                for line in path.read_text().splitlines()
+            )
+        with (out / "structural_pending.jsonl").open("w") as target:
+            for record in pending_records:
+                target.write(json.dumps(record) + "\n")
         (out / "c3_audit.json").write_text(json.dumps(c3))
         fm = dict(
             samples=[dict(sample=s, local_directory=p) for s, p in local_dirs.items()],
@@ -508,6 +576,8 @@ def run(manifest, output, workers=16, rate=0.08, recompute_local=False):
             for event in reviewed:
                 target.write(json.dumps(event) + "\n")
         summary = dict(
+            structural_pending_records=len(pending_records),
+            structural_pending_types=dict(Counter(e["type"] for e in pending_records)),
             rule_pass_events=len(selected),
             c3_only_reviewed=len(c3_only),
             tiers=dict(Counter(e["tier"] for e in reviewed)),
@@ -544,6 +614,7 @@ def run(manifest, output, workers=16, rate=0.08, recompute_local=False):
             )
         report += [
             "",
+            f"Structural records pending type-specific review: {len(pending_records)} (structural_pending.jsonl; record count, not deduplicated events).",
             "All local candidates and C3-only evidence are retained under discovery/.",
             "Parent-relative events are JSON records with full sequences, not reference-relative VCF.",
             "Prepared caller/TRGT inputs are required; upstream alignment, assembly and callers are not launched by this entry point.",
