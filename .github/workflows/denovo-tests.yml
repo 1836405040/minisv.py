@@ -10,6 +10,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Check that poetry.lock matches the declared dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/poetry"
+          "$RUNNER_TEMP/poetry/bin/python" -m pip install poetry==1.8.3
+          "$RUNNER_TEMP/poetry/bin/poetry" check --lock
       - run: python -m pip install pre-commit==3.8.0
       - name: Check candidate modules and tests with repository hooks
         run: >-
