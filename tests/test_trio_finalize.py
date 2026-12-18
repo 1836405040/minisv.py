@@ -101,3 +101,28 @@ class FinalizeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_ambiguous_output_and_invalid_identifiers(tmp_path):
+    import pytest
+
+    from minisv.trio_finalize import catalog_interval
+    from minisv.trio_local import file_component
+
+    with pytest.raises(ValueError, match="overwrite"):
+        run(tmp_path / "unused", tmp_path / "output", rates=[0.08, 0.081])
+    for value in ["..", "a/b", "a\\b", "  "]:
+        with pytest.raises(ValueError):
+            file_component(value)
+    assert catalog_interval({"trid": "chr_A_20_80_1_2"}) == ("chr_A", 20, 80)
+    assert catalog_interval(
+        {"trid": "locus", "chrom": "chr_A", "start": 20, "end": 80}
+    ) == ("chr_A", 20, 80)
+
+
+def test_cached_transmission_order_does_not_change_event(tmp_path):
+    data = fixture()
+    data["transmissions"].insert(0, dict(total_edit_distance=200))
+    path = tmp_path / "local.json"
+    path.write_text(json.dumps(data))
+    assert process_locus(("child", str(path), [0.08]))["events"][0]["delta"] == -60
