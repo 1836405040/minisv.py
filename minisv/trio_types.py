@@ -1,13 +1,24 @@
 """Type-aware candidate normalization and explicit pending structural review."""
 
 
+from .trio_vcf import staged_outputs, validate_output_paths
+
+
 def normalize_record(fields):
     fields = list(fields)
+    if len(fields) < 8 or not fields[1].isdigit() or int(fields[1]) < 1:
+        raise ValueError("Malformed VCF record or position")
     info = dict(x.split("=", 1) for x in fields[7].split(";") if "=" in x)
     typ = info.get("SVTYPE", "").upper()
     if typ in ("", "."):
         alt = fields[4]
-        typ = "BND" if "[" in alt or "]" in alt else alt.strip("<>").upper()
+        typ = (
+            "BND"
+            if "[" in alt or "]" in alt
+            else (
+                alt[1:-1].upper() if alt.startswith("<") and alt.endswith(">") else "."
+            )
+        )
     info["SVTYPE"] = typ
     if typ == "TRA":
         # Preserve the original representation; a TRA alias alone does not
@@ -38,8 +49,19 @@ def normalize_record(fields):
     return fields, info, abs(length), None
 
 
-def partition_for_review(source_path, destination, pending_path):
+def partition_for_review(source_path, destination, pending_path, *, append=True):
     """Retain unsupported records with provenance; return supported record count."""
+    import shutil
+    from pathlib import Path
+
+    validate_output_paths([source_path], [destination, pending_path])
+    with staged_outputs(destination, pending_path) as (target, pending):
+        if append and Path(pending_path).is_file():
+            shutil.copyfile(pending_path, pending)
+        return _partition(source_path, target, pending)
+
+
+def _partition(source_path, destination, pending_path):
     import gzip
     import json
 
@@ -55,6 +77,8 @@ def partition_for_review(source_path, destination, pending_path):
             if not line.strip():
                 continue
             fields, info, length, error = normalize_record(line.rstrip().split("\t"))
+            if fields[6] not in ("PASS", "."):
+                continue
             if error or info["SVTYPE"] not in ("INS", "DEL"):
                 pending.write(
                     json.dumps(
@@ -73,3 +97,7 @@ def partition_for_review(source_path, destination, pending_path):
                 target.write("\t".join(fields) + "\n")
                 count += 1
     return count
+
+
+def mate_source(record, info):
+    return (record.get("source"), info.get("MINISV_SOURCE_INDEX"))

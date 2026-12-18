@@ -207,3 +207,48 @@ def test_tandem_duplication_full_strict_path(tmp_path):
     result = review_structural((event, str(ref), bams, 0.08, "strict_v1"))
     assert result["tier"] == "HIGH_CONFIDENCE_CANDIDATE", result["audit_flags"]
     assert result["structural_confidence"]["dosage"]["passed"]
+
+
+@pytest.mark.parametrize("cigar", ["100Mjunk", "100M0S", "100M10S100M", None])
+def test_invalid_cigar_is_not_split_support(cigar):
+    assert segment("chr1", 100, "+", cigar, 60) is None
+
+
+def test_malformed_sa_does_not_destroy_valid_entries():
+    from minisv.trio_structural_confidence import supplementary_segments
+
+    tag = "chr1,x,+,200M,60,0;chr1,10,+,200M,bad,0;chr1,10,+,200M,60,0;"
+    assert list(supplementary_segments(tag)) == [("chr1", 9, "+", "200M", 60)]
+
+
+def test_repeated_junction_cannot_complete_an_inversion(tmp_path):
+    event, ref, bams = phased_split_fixture(tmp_path)
+    result = review_structural((event, ref, bams, 0.08, "strict_v1"))
+    result["junction_evidence"] = [result["junction_evidence"][0]] * 2
+    checked = assess(result, bams, "strict_v1")
+    assert "INCOMPLETE_JUNCTION_REVIEW" in checked["audit_flags"]
+    assert checked["tier"] != "HIGH_CONFIDENCE_CANDIDATE"
+
+
+def test_conflicting_hp_cannot_count_twice(tmp_path):
+    from minisv.trio_structural_confidence import parent_haplotypes
+
+    bam = tmp_path / "ambiguous.bam"
+    names = ["a", "b", "c"]
+    with pysam.AlignmentFile(
+        bam, "wb", header={"SQ": [dict(SN="chr1", LN=1000)]}
+    ) as out:
+        for name in names:
+            for hp in [1, 2]:
+                read = pysam.AlignedSegment()
+                read.query_name = name
+                read.reference_id = 0
+                read.reference_start = 0
+                read.query_sequence = "A" * 900
+                read.cigarstring = "900M"
+                read.mapping_quality = 60
+                read.set_tag("HP", hp)
+                read.set_tag("PS", 1)
+                out.write(read)
+    pysam.index(str(bam))
+    assert not parent_haplotypes(bam, ("chr1", 500, "L"), names)["passed"]

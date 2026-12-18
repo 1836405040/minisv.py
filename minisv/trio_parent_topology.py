@@ -3,7 +3,12 @@ from collections import defaultdict
 
 import pysam
 
-from .trio_structural_confidence import endpoint_match, segment
+from .trio_structural_confidence import (
+    complete_junctions,
+    endpoint_match,
+    segment,
+    supplementary_segments,
+)
 
 
 def evidence(bam, pair, support):
@@ -34,12 +39,10 @@ def evidence(bam, pair, support):
                     )
                 ]
                 if r.has_tag("SA"):
-                    for value in r.get_tag("SA").rstrip(";").split(";"):
-                        a = value.split(",")
-                        if len(a) >= 6:
-                            items.append(
-                                (a[0], int(a[1]) - 1, a[2], a[3], int(a[4]), "SA")
-                            )
+                    items.extend(
+                        (*args, "SA")
+                        for args in supplementary_segments(r.get_tag("SA"))
+                    )
                 for c, pos, strand, cigar, mq, origin in items:
                     s = segment(c, pos, strand, cigar, mq)
                     if s is None:
@@ -122,7 +125,7 @@ def review_parent_topology(event, bams):
                 },
             )
         )
-    complete = len(reviews) == len(event["junctions"])
+    complete = complete_junctions(event)
     strong = [
         role
         for role in ("F", "M")

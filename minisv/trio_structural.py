@@ -14,6 +14,8 @@ from pathlib import Path
 import edlib
 import pysam
 
+from .trio_types import mate_source
+
 
 def rc(sequence):
     return sequence.translate(str.maketrans("ACGTNacgtn", "TGCANtgcan"))[::-1]
@@ -257,7 +259,7 @@ def structural_events(records, family_id, minimum=50):
                     for x in r["original_record"].split("\t")[7].split(";")
                     if "=" in x
                 )
-                ids.add((r.get("source"), info.get("MINISV_ORIGINAL_ID", r["id"])))
+                ids.add((mate_source(r, info), info.get("MINISV_ORIGINAL_ID", r["id"])))
             for record in event["records"]:
                 info = dict(
                     x.split("=", 1)
@@ -266,7 +268,7 @@ def structural_events(records, family_id, minimum=50):
                 )
                 if (
                     not {
-                        (record.get("source"), mid)
+                        (mate_source(record, info), mid)
                         for mid in info.get("MATEID", "").split(",")
                     }
                     & ids
@@ -276,6 +278,11 @@ def structural_events(records, family_id, minimum=50):
 
 
 def review_pending(records, config, workers, out, rate=0.08):
+    if config.get("structural_confidence_policy", "audit") not in (
+        "audit",
+        "strict_v1",
+    ):
+        raise ValueError("Unknown structural_confidence_policy")
     family_id = config["father"]["sample"] + "__" + config["mother"]["sample"]
     events, unresolved = structural_events(
         records, family_id, config.get("minimum_variant_length", 50)
@@ -356,6 +363,14 @@ def run_manifest(manifest, output, workers=8, rate=0.08):
     config = json.loads(Path(manifest).read_text())
     if workers < 1 or not 0 < rate < 1:
         raise ValueError("Invalid workers/rate")
+    members = [config["father"], config["mother"], *config["children"]]
+    names = [m["sample"] for m in members]
+    if (
+        not config["children"]
+        or len(set(names)) != len(names)
+        or any(not n.strip() for n in names)
+    ):
+        raise ValueError("Family sample identifiers must be unique and nonempty")
     out = Path(output)
     out.mkdir(parents=True, exist_ok=False)
     (out / "status.json").write_text(json.dumps(dict(stage="RUNNING")))

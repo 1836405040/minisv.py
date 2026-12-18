@@ -51,3 +51,13 @@ def test_partial_inversion_and_missing_review_are_not_negative(tmp_path):
         review_parent_topology(result, bams)["classification"]
         == "INCOMPLETE_PARENT_TOPOLOGY_REVIEW"
     )
+
+
+def test_duplicate_junction_is_incomplete_even_with_parent_support(tmp_path):
+    event, ref, bams = phased_split_fixture(tmp_path)
+    bams["F"] = bams["C"]
+    result = review_structural((event, ref, bams, 0.08, "strict_v1"))
+    result["junction_evidence"] = [result["junction_evidence"][0]] * 2
+    audit = review_parent_topology(result, bams)
+    assert not audit["strong_parents"]
+    assert audit["classification"] == "INCOMPLETE_PARENT_TOPOLOGY_REVIEW"
