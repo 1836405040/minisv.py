@@ -59,6 +59,20 @@ def classify(
     )
 
 
+def catalog_interval(local):
+    """New caches store coordinates directly. Recover legacy catalog IDs."""
+    if all(k in local for k in ("chrom", "start", "end")):
+        chrom, start, end = local["chrom"], int(local["start"]), int(local["end"])
+    else:
+        match = re.fullmatch(r"(.+?)_(\d+)_(\d+)(?:_.*)?", local["trid"])
+        if not match:
+            raise ValueError(f"Invalid catalog coordinates: {local['trid']}")
+        chrom, start, end = match[1], int(match[2]), int(match[3])
+    if not chrom or start < 0 or end <= start:
+        raise ValueError(f"Invalid catalog coordinates: {local['trid']}")
+    return chrom, start, end
+
+
 def process_locus(job):
     sample, path, rates = job[:3]
     minimum = job[3] if len(job) > 3 else 50
@@ -68,9 +82,7 @@ def process_locus(job):
         raise ValueError(f"Sample mismatch: {path}")
     if not local.get("full_reads"):
         raise ValueError(f"Missing full BAM evidence: {path}")
-    m = re.fullmatch(r"(.+)_(\d+)_(\d+)_.*", local["trid"])
-    if not m:
-        raise ValueError(f"Invalid catalog coordinates: {path}")
+    chrom, start, end = catalog_interval(local)
     transmissions = local["transmissions"]
     if not transmissions:
         return dict(
@@ -79,7 +91,7 @@ def process_locus(job):
             path=path,
             warning="NO_SUPPORTED_DIPLOID_TRANSMISSION",
         )
-    best = transmissions[0]["total_edit_distance"]
+    best = min(t["total_edit_distance"] for t in transmissions)
     ties = [t for t in transmissions if t["total_edit_distance"] == best]
     groups = {}
     for t in ties:
@@ -105,9 +117,9 @@ def process_locus(job):
             event_id=event_id,
             sample=sample,
             trid=local["trid"],
-            chrom=m[1],
-            start=int(m[2]),
-            end=int(m[3]),
+            chrom=chrom,
+            start=start,
+            end=end,
             type="INS" if delta > 0 else "DEL",
             delta=delta,
             basis="PARENT_ALLELE",
@@ -153,6 +165,13 @@ def related(c3, local):
 def run(manifest_path, output, rates=(0.05, 0.06, 0.08), workers=16, minimum=50):
     if not rates or any(not 0 < r < 1 for r in rates):
         raise ValueError("Error rates must lie between zero and one")
+    if len(set(round(rate * 100) for rate in rates)) != len(rates):
+        raise ValueError("Error rates would overwrite the same result")
+    if any(
+        isinstance(v, bool) or not isinstance(v, int) or v < 1
+        for v in (workers, minimum)
+    ):
+        raise ValueError("workers and minimum must be positive integers")
     out = Path(output)
     out.mkdir(parents=True, exist_ok=False)
     manifest = json.loads(Path(manifest_path).read_text())
