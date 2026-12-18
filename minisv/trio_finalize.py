@@ -162,7 +162,15 @@ def related(c3, local):
     return len(names & supported) >= 2
 
 
-def run(manifest_path, output, rates=(0.05, 0.06, 0.08), workers=16, minimum=50):
+def run(
+    manifest_path,
+    output,
+    rates=(0.05, 0.06, 0.08),
+    workers=16,
+    minimum=50,
+    *,
+    allow_empty_local=False,
+):
     if not rates or any(not 0 < r < 1 for r in rates):
         raise ValueError("Error rates must lie between zero and one")
     if len(set(round(rate * 100) for rate in rates)) != len(rates):
@@ -180,7 +188,7 @@ def run(manifest_path, output, rates=(0.05, 0.06, 0.08), workers=16, minimum=50)
         for s in manifest["samples"]
         for p in sorted(Path(s["local_directory"]).glob("*.json"))
     ]
-    if not jobs:
+    if not jobs and not allow_empty_local:
         raise ValueError("No local evidence files")
     events, hashes, warnings = [], {}, []
     with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as pool:
