@@ -1,7 +1,9 @@
 """Shared VCF text encoding and output-path checks for trio candidates."""
 
 import os
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import quote, unquote
 
 
@@ -23,6 +25,18 @@ def read_names(info):
     return names
 
 
+def bam_input_paths(bam):
+    """Include both index naming conventions used for indexed BAM reads."""
+    bam = Path(bam)
+    return [
+        bam,
+        Path(f"{bam}.bai"),
+        bam.with_suffix(".bai"),
+        Path(f"{bam}.csi"),
+        bam.with_suffix(".csi"),
+    ]
+
+
 def validate_output_paths(inputs, outputs):
     """Reject direct, symlink and hard-link aliases before creating any output."""
     inputs = [Path(path) for path in inputs]
@@ -35,3 +49,21 @@ def validate_output_paths(inputs, outputs):
             )
             if same_path or same_file:
                 raise ValueError(f"Output collision: {output} aliases {other}")
+
+        if output.exists() and not output.is_file():
+            raise ValueError(f"Expected a regular output file: {output}")
+
+
+@contextmanager
+def staged_outputs(*outputs):
+    """Publish each file by same-filesystem rename after all writers succeed."""
+    with ExitStack() as stack:
+        staged = []
+        for output in map(Path, outputs):
+            folder = stack.enter_context(
+                TemporaryDirectory(dir=output.parent, prefix=".minisv-")
+            )
+            staged.append(Path(folder) / output.name)
+        yield staged
+        for source, destination in zip(staged, outputs):
+            source.replace(destination)
