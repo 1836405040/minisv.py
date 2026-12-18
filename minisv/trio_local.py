@@ -201,6 +201,9 @@ def compare_locus(
     return dict(
         child=child,
         trid=trid,
+        chrom=chrom,
+        start=start,
+        end=end,
         family=family,
         models=models,
         pairs=pairs,
@@ -208,6 +211,18 @@ def compare_locus(
         reads=reads,
         interpretation="edit-distance ranking is a diagnostic, not a phased inheritance verdict",
     )
+
+
+def file_component(value):
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or value != value.strip()
+        or value in (".", "..")
+        or any(x in value for x in ("/", "\\", "\0", ":"))
+    ):
+        raise ValueError(f"Invalid file component: {value!r}")
+    return value
 
 
 def run_loci(directory, loci, output, bam_manifest=None):
@@ -224,6 +239,12 @@ def run_loci(directory, loci, output, bam_manifest=None):
             }
     with open(loci) as source:
         for row in csv.DictReader(source, delimiter="\t"):
+            for key in ("child", "trid", "father", "mother"):
+                if key in row:
+                    file_component(row[key])
+            path = out / f'{row["child"]}.{row["trid"]}.json'
+            if path.exists() or path.is_symlink():
+                raise FileExistsError(path)
             result = compare_locus(
                 directory,
                 row["child"],
@@ -248,6 +269,5 @@ def run_loci(directory, loci, output, bam_manifest=None):
                         int(row["end"]),
                         result["models"],
                     )
-            (out / f'{row["child"]}.{row["trid"]}.json').write_text(
-                json.dumps(result, indent=2)
-            )
+            with path.open("x") as target:
+                json.dump(result, target, indent=2)

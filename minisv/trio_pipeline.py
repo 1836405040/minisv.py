@@ -12,10 +12,11 @@ from pathlib import Path
 import pysam
 
 from .trio_c3_only import group_calls, review_deletion
+from .trio_finalize import catalog_interval
 from .trio_finalize import run as finalize
 from .trio_insertion import review_insertion
 from .trio_io import combine_parents, compressed_writer, extract_candidate_reads
-from .trio_local import compare_locus, full_read_evidence
+from .trio_local import compare_locus, file_component, full_read_evidence
 from .trio_locus import candidate_region, filter_locus
 from .trio_prepare import prepare_candidates
 from .trio_review import assign_tiers, review
@@ -33,9 +34,13 @@ def read_records(path):
     opener = gzip.open if str(path).endswith(".gz") else open
     with opener(path, "rt") as source:
         for line in source:
-            if line.startswith("#"):
+            if not line.strip() or line.startswith("#"):
                 continue
             fields = line.rstrip().split("\t")
+            if len(fields) < 8:
+                raise ValueError(f"Malformed VCF row in {path}")
+            if fields[6] not in ("PASS", "."):
+                continue
             info = dict(x.split("=", 1) for x in fields[7].split(";") if "=" in x)
             yield fields, info
 
@@ -199,8 +204,7 @@ def c3_events(sample, vcf, local_paths):
     catalog = []
     for path in local_paths:
         data = json.loads(Path(path).read_text())
-        parts = data["trid"].split("_")
-        catalog.append((parts[0], int(parts[1]), int(parts[2]), data["trid"]))
+        catalog.append((*catalog_interval(data), data["trid"]))
     groups = {}
     for a, info in read_records(vcf):
         names = sorted(read_names(info))
@@ -262,6 +266,8 @@ def validate(config):
         )
     if any("/" in s or "\\" in s or s in (".", "..") for s in ids):
         raise ValueError("Sample identifiers cannot contain path separators")
+    for sample in ids:
+        file_component(sample)
     with pysam.FastaFile(config["reference"]) as ref:
         lengths = dict(zip(ref.references, ref.lengths))
     for member in [config["father"], config["mother"]] + config["children"]:
@@ -293,6 +299,18 @@ def run(manifest, output, workers=16, rate=0.08, recompute_local=False):
         raise ValueError("Invalid rate/workers")
     config = json.loads(Path(manifest).read_text())
     validate(config)
+    if recompute_local and (
+        not config.get("trgt_directory")
+        or any(
+            not any(
+                c.get(k) for k in ("candidate_vcf", "candidate_vcfs", "trgt_signal")
+            )
+            for c in config["children"]
+        )
+    ):
+        raise ValueError(
+            "Recomputing local evidence requires candidates and trgt_directory"
+        )
     out = Path(output)
     out.mkdir(parents=True, exist_ok=False)
     state(out, "PREPARING")
@@ -302,7 +320,11 @@ def run(manifest, output, workers=16, rate=0.08, recompute_local=False):
             sample = child["sample"]
             directory = out / sample
             directory.mkdir()
-            if child.get("candidate_vcfs") or child.get("trgt_signal"):
+            if (
+                child.get("candidate_vcf")
+                or child.get("candidate_vcfs")
+                or child.get("trgt_signal")
+            ):
                 state(out, "PREPARE_CANDIDATES", sample=sample)
                 child["candidate_vcf"] = prepare_candidates(child, config, directory)
             if child.get("local_directory") and not recompute_local:
@@ -310,8 +332,23 @@ def run(manifest, output, workers=16, rate=0.08, recompute_local=False):
                 paths = sorted(local_dir.glob("*.json"))
                 if not paths:
                     raise ValueError(f"No cached evidence for {sample}")
+                seen_loci = set()
                 for path in paths:
                     data = json.loads(path.read_text())
+                    trid = file_component(data["trid"])
+                    if (
+                        trid in seen_loci
+                        or data["child"] != sample
+                        or path.name not in (f"{trid}.json", f"{sample}.{trid}.json")
+                    ):
+                        raise ValueError(f"Cached locus mismatch: {path}")
+                    seen_loci.add(trid)
+                    if "source_bams" in data and any(
+                        Path(data["source_bams"].get(r, "")).resolve()
+                        != Path(bam).resolve()
+                        for r, bam in family_bams(config, child).items()
+                    ):
+                        raise ValueError(f"Cached BAM mismatch: {path}")
                     expected = dict(
                         C=sample,
                         F=config["father"]["sample"],
@@ -328,7 +365,10 @@ def run(manifest, output, workers=16, rate=0.08, recompute_local=False):
                 for fields, info in read_records(child["candidate_vcf"]):
                     if info.get("TRID"):
                         start, end = candidate_region(fields, info)
-                        loci[decode_info_value(info, "TRID")] = (fields[0], start, end)
+                        trid = file_component(decode_info_value(info, "TRID"))
+                        location = (fields[0], start, end)
+                        if loci.setdefault(trid, location) != location:
+                            raise ValueError(f"Inconsistent intervals for {trid}")
                 for trid, (chrom, start, end) in loci.items():
                     jobs.append(
                         (
@@ -372,6 +412,7 @@ def run(manifest, output, workers=16, rate=0.08, recompute_local=False):
             rates=(rate,),
             workers=workers,
             minimum=config.get("minimum_variant_length", 50),
+            allow_empty_local=True,
         )
         selected = [
             json.loads(line)
@@ -387,9 +428,12 @@ def run(manifest, output, workers=16, rate=0.08, recompute_local=False):
         review_jobs = []
         children = {c["sample"]: c for c in config["children"]}
         for (sample, trid), events in grouped.items():
+            cached = Path(local_dirs[sample]) / f"{trid}.json"
+            if not cached.is_file():
+                cached = cached.with_name(f"{sample}.{trid}.json")
             review_jobs.append(
                 (
-                    str(Path(local_dirs[sample]) / f"{trid}.json"),
+                    str(cached),
                     events,
                     config["reference"],
                     family_bams(config, children[sample]),
