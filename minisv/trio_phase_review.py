@@ -11,6 +11,7 @@ import edlib
 import pysam
 
 from .trio_insertion import assembly_paths, spanning_reads
+from .trio_locus import query_interval
 
 
 def consensus(sequences):
@@ -70,8 +71,8 @@ def phase_groups(bam, chrom, left, right, search=15000):
             if (
                 read.query_name not in raw
                 or read.query_name in seen
-                or read.is_secondary
-                or read.is_supplementary
+                or read.mapping_quality < 20
+                or query_interval(read, left, right, 0) is None
             ):
                 continue
             seen.add(read.query_name)
@@ -176,7 +177,9 @@ def review_phase(event, bams, rate=0.08):
                     if c["ambiguous_columns"]:
                         flags.append("CONSENSUS_AMBIGUOUS")
                     if any(
-                        s is None or s["sequence"] != c["sequence"]
+                        s is None
+                        or s["ambiguous_columns"]
+                        or s["sequence"] != c["sequence"]
                         for s in strand_consensus.values()
                     ):
                         flags.append("STRAND_CONSENSUS_DISCORDANT")

@@ -112,3 +112,48 @@ def test_c3_events_requires_explicit_type_routing(tmp_path):
     path.write_text(HEADER + record("INV", ";END=2000"))
     with pytest.raises(ValueError, match="partition_for_review"):
         c3_events("child", path, [])
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "structural_pending.jsonl",
+        "c3_supported_input.vcf",
+        "candidate_supported_input.vcf",
+    ],
+)
+def test_cached_and_fresh_routing_cannot_overwrite_inputs(tmp_path, name):
+    source = tmp_path / "input.vcf"
+    source.write_text(HEADER + record("INV", ";END=1100"))
+    before = source.read_bytes()
+    (tmp_path / name).hardlink_to(source)
+    with pytest.raises(ValueError, match="collision"):
+        run_c3(dict(c3_vcf=source, candidate_vcf=source), {}, tmp_path, 1)
+    assert source.read_bytes() == before
+
+
+def test_routing_preserves_results_on_bad_record(tmp_path):
+    from minisv.trio_types import partition_for_review
+
+    source, out, pending = [tmp_path / name for name in ("in", "out", "pending")]
+    source.write_text(HEADER + record("INV", ";END=1100") + "bad\n")
+    out.write_text("old")
+    pending.write_text("old")
+    with pytest.raises(ValueError, match="Malformed"):
+        partition_for_review(source, out, pending)
+    assert out.read_text() == pending.read_text() == "old"
+    with pytest.raises(ValueError, match="collision"):
+        partition_for_review(source, pending, pending)
+
+
+def test_cached_filtered_records_do_not_reenter_review(tmp_path):
+    source = tmp_path / "input.vcf"
+    source.write_text(
+        HEADER
+        + (record("INV", ";END=1100") + record("DEL", ";END=1100")).replace(
+            "PASS", "LowQual"
+        )
+    )
+    normalized = run_c3(dict(c3_vcf=source), {}, tmp_path, 1)
+    assert not (tmp_path / "structural_pending.jsonl").read_text()
+    assert Path(normalized).read_text() == HEADER

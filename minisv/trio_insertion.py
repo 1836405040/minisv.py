@@ -3,6 +3,7 @@
 No truth coordinates are used. Target testing stays local; parent readability
 can use larger windows without treating neighboring variants as the target.
 """
+import hashlib
 import re
 from collections import Counter
 
@@ -161,7 +162,7 @@ def review_insertion(job):
     ref, alt = call["ref"].upper(), call["alt"].upper()
     length = len(alt) - len(ref)
     result = dict(
-        event_id=f"{call['sample']}.C3INS.{chrom}.{pos0}.{length}",
+        event_id=f"{call['sample']}.C3INS.{chrom}.{pos0}.{length}.{hashlib.sha256(alt.encode()).hexdigest()[:16]}",
         sample=call["sample"],
         family_id=family_id,
         chrom=chrom,
@@ -172,7 +173,9 @@ def review_insertion(job):
         basis="REFERENCE",
         variant_class="de_novo_indel" if length < 50 else "de_novo_SV",
         branches=["C3_ASSEMBLY_BACKGROUND_INS"],
-        c3_event_ids=call.get("c3_event_ids", []),
+        c3_event_ids=call.get(
+            "c3_event_ids", [call["event_id"]] if call.get("event_id") else []
+        ),
         c3_record_ids=call.get("record_ids", []),
         audit_flags=[],
     )

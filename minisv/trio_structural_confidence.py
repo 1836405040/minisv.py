@@ -5,11 +5,24 @@ from statistics import median
 
 import pysam
 
+from .trio_types import mate_source
+
 
 def segment(chrom, pos, strand, cigar, mapq):
-    parts = [(int(n), op) for n, op in re.findall(r"(\d+)([MIDNSHP=X])", cigar)]
-    if not parts or int(mapq) < 20:
+    if (
+        not chrom
+        or strand not in ("+", "-")
+        or not str(pos).isdigit()
+        or not str(mapq).isdigit()
+        or not 20 <= int(mapq) < 255
+        or not cigar
+        or not re.fullmatch(
+            r"(?:[1-9]\d*H)?(?:[1-9]\d*S)?(?:[1-9]\d*[MIDNP=X])+(?:[1-9]\d*S)?(?:[1-9]\d*H)?",
+            cigar,
+        )
+    ):
         return None
+    parts = [(int(n), op) for n, op in re.findall(r"(\d+)([MIDNSHP=X])", cigar)]
     length = sum(n for n, op in parts if op in "MISH=X")
     leading = 0
     for n, op in parts:
@@ -43,6 +56,20 @@ def endpoint_match(s, endpoint):
     return (s["qend"] if toward else s["qstart"], toward)
 
 
+def supplementary_segments(tag):
+    """Skip invalid SA entries without losing other alignments on this read."""
+    if not isinstance(tag, str):
+        return
+    for item in tag.rstrip(";").split(";"):
+        fields = item.split(",")
+        if len(fields) != 6:
+            continue
+        chrom, pos, strand, cigar, mq, nm = fields
+        if not all(v.isascii() and v.isdigit() and len(v) <= 10 for v in (pos, mq, nm)):
+            continue
+        yield chrom, int(pos) - 1, strand, cigar, int(mq)
+
+
 def split_support(bam, pair, allowed_names):
     segments = defaultdict(list)
     allowed_names = set(allowed_names)
@@ -67,11 +94,8 @@ def split_support(bam, pair, allowed_names):
                 if s:
                     segments[read.query_name].append(s)
                 if read.has_tag("SA"):
-                    for item in read.get_tag("SA").rstrip(";").split(";"):
-                        a = item.split(",")
-                        if len(a) < 6:
-                            continue
-                        s = segment(a[0], int(a[1]) - 1, a[2], a[3], a[4])
+                    for args in supplementary_segments(read.get_tag("SA")):
+                        s = segment(*args)
                         if s:
                             segments[read.query_name].append(s)
     supported = []
@@ -121,6 +145,10 @@ def parent_haplotypes(bam, endpoint, allowed_names):
             hp = read.get_tag("HP")
             if hp in (1, 2):
                 groups[str(read.get_tag("PS"))][hp].add(read.query_name)
+    for data in groups.values():
+        ambiguous = data[1] & data[2]
+        for names in data.values():
+            names.difference_update(ambiguous)
     phases = {
         ps: {str(h): sorted(names) for h, names in data.items()}
         for ps, data in groups.items()
@@ -187,7 +215,9 @@ def reciprocal_mates(event):
     for r in event["records"]:
         fields = r["original_record"].split("\t")
         info = dict(x.split("=", 1) for x in fields[7].split(";") if "=" in x)
-        key = (r.get("source"), info.get("MINISV_ORIGINAL_ID", r["id"]))
+        key = (mate_source(r, info), info.get("MINISV_ORIGINAL_ID", r["id"]))
+        if key in rows or key[1] in ("", "."):
+            return False
         rows[key] = set(info.get("MATEID", "").split(",")) - {""}
     return bool(rows) and all(
         any(
@@ -198,6 +228,18 @@ def reciprocal_mates(event):
     )
 
 
+def complete_junctions(event):
+    def key(pair):
+        return tuple(sorted(tuple(ep) for ep in pair))
+
+    expected = [key(p) for p in event["junctions"]]
+    observed = [key(j["endpoints"]) for j in event["junction_evidence"]]
+    required = {"INV": 2, "DUP": 1, "BND": 1}.get(event["type"])
+    return required == len(expected) == len(set(expected)) and sorted(
+        expected
+    ) == sorted(observed)
+
+
 def assess(event, bams, policy="audit"):
     if policy not in ("audit", "strict_v1"):
         raise ValueError("Unknown structural_confidence_policy")
@@ -206,7 +248,7 @@ def assess(event, bams, policy="audit"):
         "DUP_COPY_NUMBER_AND_DESTINATION_UNRESOLVED",
     }
     audit = dict(policy=policy, junctions=[])
-    if len(event["junction_evidence"]) != len(event["junctions"]):
+    if not complete_junctions(event):
         flags.add("INCOMPLETE_JUNCTION_REVIEW")
     for evidence in event["junction_evidence"]:
         pair = evidence["endpoints"]

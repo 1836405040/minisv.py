@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .trio_alleles import build_candidates
 from .trio_types import normalize_record
-from .trio_vcf import read_names, validate_output_paths
+from .trio_vcf import bam_input_paths, read_names, validate_output_paths
 
 
 def open_text(path):
@@ -52,15 +52,7 @@ def prepare_candidates(child, config, output):
         spanning = (
             Path(config["trgt_directory"]) / f'{child["sample"]}.spanning.sorted.bam'
         )
-        inputs.extend(
-            [
-                child["trgt_signal"],
-                spanning,
-                Path(str(spanning) + ".bai"),
-                spanning.with_suffix(".bai"),
-                Path(str(spanning) + ".csi"),
-            ]
-        )
+        inputs.extend([child["trgt_signal"], *bam_input_paths(spanning)])
         generated.extend(["trgt_allele_hypotheses.vcf", "allele_audit.jsonl"])
     if not inputs:
         raise ValueError("No candidate input files")
@@ -138,7 +130,11 @@ def prepare_candidates(child, config, output):
                         reason = "INSUFFICIENT_READ_NAMES"
                     audit_rows.append(
                         dict(
-                            path=str(path),
+                            path=str(
+                                output / Path(path).name
+                                if index == len(paths) - 1 and child.get("trgt_signal")
+                                else path
+                            ),
                             id=fields[2],
                             type=info.get("SVTYPE"),
                             status=reason or "RETAINED",
@@ -148,7 +144,13 @@ def prepare_candidates(child, config, output):
                     if reason:
                         continue
                     fields = fields[:8]
-                    fields[7] += ";MINISV_ORIGINAL_ID=" + fields[2]
+                    if "MINISV_SOURCE_INDEX" in info or "MINISV_ORIGINAL_ID" in info:
+                        raise ValueError(
+                            f"{context}: reserved source metadata in input"
+                        )
+                    fields[7] += (
+                        f";MINISV_SOURCE_INDEX={index};MINISV_ORIGINAL_ID=" + fields[2]
+                    )
                     fields[2] = f"SOURCE{index}.{count + 1}.{fields[2]}"
                     records.append(fields)
                     count += 1
@@ -174,6 +176,10 @@ def prepare_candidates(child, config, output):
         with combined.open("w") as target:
             target.write("##fileformat=VCFv4.2\n")
             target.writelines(headers.values())
+            if ("##INFO", "MINISV_SOURCE_INDEX") not in headers:
+                target.write(
+                    '##INFO=<ID=MINISV_SOURCE_INDEX,Number=1,Type=Integer,Description="Input VCF ordinal for mate links">\n'
+                )
             if ("##INFO", "MINISV_ORIGINAL_ID") not in headers:
                 target.write(
                     '##INFO=<ID=MINISV_ORIGINAL_ID,Number=1,Type=String,Description="Original caller record ID for mate links">\n'

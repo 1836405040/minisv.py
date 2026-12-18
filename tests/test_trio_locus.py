@@ -43,19 +43,6 @@ def test_catalog_and_vcf_coordinate_conventions():
     assert candidate_region(fields, {"TRID": "chr1_100_200_trsolve"}) == (100, 200)
 
 
-def test_parent_delta_not_mean_difference():
-    row = dict(
-        denovo_status="Y:+",
-        index="0",
-        child_AL="771,1885",
-        father_AL="699,1723",
-        mother_AL="1885,3057",
-        allele_origin="F:1",
-        mean_diff_father="49",
-    )
-    assert [h["delta"] for h in allele_hypotheses(row)] == [72]
-
-
 def test_unknown_origin_keeps_hypotheses_not_verdict():
     row = dict(
         denovo_status="Y:?",
@@ -148,3 +135,17 @@ def test_candidate_builder_preserves_reads_and_parent_delta(tmp_path):
     assert "SVLEN=72;" in out.read_text()
     assert "RNAMES=r;" in out.read_text()
     assert "chr1\t201\t" in out.read_text()
+
+
+def test_catalog_numeric_suffix_and_underscored_contig():
+    assert candidate_region(["chr_A", "999"], {"TRID": "chr_A_12_70_1_2"}) == (12, 70)
+
+
+def test_zero_length_and_unusable_reads_cannot_support():
+    assert not matches_interval(
+        SimpleNamespace(flag=1, len=0, st=100, en=100), (50, 200), 1, 30
+    )
+    for flag in (512, 1024):
+        read = alignment([(0, 300)])
+        read.flag = flag
+        assert query_interval(read, 150, 200, 0) is None

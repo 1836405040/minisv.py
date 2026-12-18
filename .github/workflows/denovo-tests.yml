@@ -15,26 +15,9 @@ jobs:
         run: >-
           python -m pre_commit run --files
           .pre-commit-config.yaml .github/workflows/denovo-tests.yml
-          minisv/trio_alleles.py minisv/trio_prepare.py minisv/trio_vcf.py
-          tests/test_trgt_hypotheses.py tests/test_trio_candidate_inputs.py
-          tests/test_trio_vcf.py docs/DENOVO_FEATURES.md
-          .github/scripts/check_regressions.py
-          minisv/trio_io.py minisv/trio_locus.py
-          tests/test_trio_locus.py tests/test_trio_encoded_reads.py
-          minisv/trio_finalize.py minisv/trio_local.py minisv/trio_review.py
-          minisv/trio_c3_only.py minisv/trio_insertion.py
-          minisv/trio_phase_review.py minisv/trio_pipeline.py
-          minisv/denovo_cli.py minisv/__main__.py minisv/cli.py
-          minisv/trio_structural.py minisv/trio_structural_confidence.py
-          minisv/trio_parent_topology.py
-          tests/test_trio_finalize.py tests/test_trio_local.py
-          tests/test_trio_c3_only.py tests/test_trio_insertion.py
-          tests/test_trio_phase_review.py tests/test_trio_pipeline.py
-          tests/test_trio_prepare_io.py tests/test_denovo_cli.py
-          tests/test_minimum_variant_length.py tests/test_sv_type_retention.py
-          tests/test_trio_structural.py tests/test_trio_structural_confidence.py
-          tests/test_trio_parent_topology.py tests/test_gnomad_filter.py
-          minisv/trio_types.py minisv/trio_prepare.py
+          minisv/trio_*.py tests/test_trio_*.py tests/test_trgt_hypotheses.py
+          docs/DENOVO_FEATURES.md .github/scripts/check_regressions.py
+          minisv/denovo_cli.py minisv/__main__.py minisv/cli.py tests/test_denovo_cli.py tests/test_minimum_variant_length.py tests/test_sv_type_retention.py tests/test_gnomad_filter.py
   unit:
     runs-on: ubuntu-24.04
     steps:
@@ -51,6 +34,13 @@ jobs:
           sudo install /tmp/minimap2-2.31_x64-linux/minimap2 /usr/local/bin/minimap2
       - name: Candidate unit and indexed BAM integration tests
         run: python -m pytest tests/test_trgt_hypotheses.py tests/test_trio_*.py -q
+      - name: Export the synthetic indexed example for reviewers
+        run: python -m tests.test_trio_candidate_locus trio-example
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trio-example
+          path: trio-example/
+          if-no-files-found: error
       - name: Existing Python regression suite
         run: |
           git fetch https://github.com/qinqian/minisv.py.git main:refs/remotes/upstream/main

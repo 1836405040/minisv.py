@@ -258,3 +258,40 @@ def test_pipeline_review_writes_one_event_for_nearby_callers(tmp_path):
     assert len(reviewed) == 1
     assert reviewed[0]["tier"] == "HIGH_CONFIDENCE_CANDIDATE"
     assert len((tmp_path / "c3_only_reviewed.jsonl").read_text().splitlines()) == 1
+
+
+def test_filtered_calls_do_not_enter_c3_and_underscores_are_preserved(tmp_path):
+    from minisv.trio_pipeline import c3_events
+
+    path = tmp_path / "calls.vcf"
+    local = tmp_path / "local.json"
+    local.write_text(json.dumps(dict(trid="chr_test_100_200_suffix")))
+    good = "chr_test\t121\tid\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;SVLEN=-80\n"
+    path.write_text(good + good.replace("PASS", "LowQual"))
+    result = c3_events("kid", path, [local])
+    assert result[0]["overlapping_local_loci"] == ["chr_test_100_200_suffix"]
+    assert result[0]["record_ids"] == ["id"]
+
+
+def test_cache_provenance_and_recompute_requirements(tmp_path):
+    manifest, _ = fixture_files(tmp_path)
+    path = next((tmp_path / "local").glob("*.json"))
+    data = json.loads(path.read_text())
+    data["source_bams"] = {"C": "other.bam"}
+    path.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="Cached BAM mismatch"):
+        run(manifest, tmp_path / "wrong", workers=1)
+    with pytest.raises(ValueError, match="Recomputing"):
+        run(manifest, tmp_path / "new", workers=1, recompute_local=True)
+
+
+def test_no_repeat_loci_can_finish_without_a_local_cache(tmp_path):
+    manifest, config = fixture_files(tmp_path)
+    child = config["children"][0]
+    child.pop("local_directory")
+    child["candidate_vcf"] = child["c3_vcf"]
+    config["trgt_directory"] = str(tmp_path)
+    manifest.write_text(json.dumps(config))
+    result = run(manifest, tmp_path / "empty", workers=1)
+    assert result["local_files"] == 0
+    assert result["rule_pass_events"] == 0
