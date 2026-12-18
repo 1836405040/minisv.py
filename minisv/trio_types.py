@@ -10,6 +10,15 @@ def normalize_record(fields):
         raise ValueError("Malformed VCF record or position")
     info = dict(x.split("=", 1) for x in fields[7].split(";") if "=" in x)
     typ = info.get("SVTYPE", "").upper()
+    if typ in ("", "."):
+        alt = fields[4]
+        typ = (
+            "BND"
+            if "[" in alt or "]" in alt
+            else (
+                alt[1:-1].upper() if alt.startswith("<") and alt.endswith(">") else "."
+            )
+        )
     info["SVTYPE"] = typ
     if typ == "TRA":
         # Preserve the original representation; a TRA alias alone does not
@@ -18,9 +27,12 @@ def normalize_record(fields):
     if typ not in ("INS", "DEL", "INV", "DUP", "BND"):
         return fields, info, None, "UNSUPPORTED_SVTYPE"
     if typ == "BND":
+        flags = [x for x in fields[7].split(";") if x and "=" not in x]
+        fields[7] = ";".join(flags + [f"{k}={v}" for k, v in info.items()])
         return fields, info, None, None
     try:
-        length = int(info.get("SVLEN", 0))
+        raw_length = info.get("SVLEN", "0")
+        length = 0 if raw_length == "." else int(raw_length)
         if not length and typ in ("DEL", "DUP", "INV"):
             length = int(info.get("END", fields[1])) - int(fields[1])
             if length <= 0:
@@ -85,3 +97,7 @@ def _partition(source_path, destination, pending_path):
                 target.write("\t".join(fields) + "\n")
                 count += 1
     return count
+
+
+def mate_source(record, info):
+    return (record.get("source"), info.get("MINISV_SOURCE_INDEX"))

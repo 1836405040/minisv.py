@@ -144,6 +144,13 @@ def prepare_candidates(child, config, output):
                     if reason:
                         continue
                     fields = fields[:8]
+                    if "MINISV_SOURCE_INDEX" in info or "MINISV_ORIGINAL_ID" in info:
+                        raise ValueError(
+                            f"{context}: reserved source metadata in input"
+                        )
+                    fields[7] += (
+                        f";MINISV_SOURCE_INDEX={index};MINISV_ORIGINAL_ID=" + fields[2]
+                    )
                     fields[2] = f"SOURCE{index}.{count + 1}.{fields[2]}"
                     records.append(fields)
                     count += 1
@@ -169,6 +176,14 @@ def prepare_candidates(child, config, output):
         with combined.open("w") as target:
             target.write("##fileformat=VCFv4.2\n")
             target.writelines(headers.values())
+            if ("##INFO", "MINISV_SOURCE_INDEX") not in headers:
+                target.write(
+                    '##INFO=<ID=MINISV_SOURCE_INDEX,Number=1,Type=Integer,Description="Input VCF ordinal for mate links">\n'
+                )
+            if ("##INFO", "MINISV_ORIGINAL_ID") not in headers:
+                target.write(
+                    '##INFO=<ID=MINISV_ORIGINAL_ID,Number=1,Type=String,Description="Original caller record ID for mate links">\n'
+                )
             target.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
             for fields in records:
                 target.write("\t".join(fields) + "\n")

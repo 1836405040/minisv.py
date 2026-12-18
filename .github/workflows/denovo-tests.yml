@@ -22,7 +22,7 @@ jobs:
           .pre-commit-config.yaml .github/workflows/denovo-tests.yml
           minisv/trio_*.py tests/test_trio_*.py tests/test_trgt_hypotheses.py
           docs/DENOVO_FEATURES.md .github/scripts/check_regressions.py
-          minisv/denovo_cli.py minisv/__main__.py minisv/cli.py tests/test_denovo_cli.py tests/test_minimum_variant_length.py tests/test_sv_type_retention.py
+          minisv/denovo_cli.py minisv/__main__.py minisv/cli.py tests/test_denovo_cli.py tests/test_minimum_variant_length.py tests/test_sv_type_retention.py tests/test_gnomad_filter.py
   unit:
     runs-on: ubuntu-24.04
     steps:

@@ -18,6 +18,7 @@ def test_public_commands_and_identity():
         "locus-filter",
         "local-compare",
         "finalize",
+        "structural",
     }
     result = CliRunner().invoke(cli, ["--version"])
     assert result.exit_code == 0
