@@ -110,3 +110,29 @@ def test_hp_tags_without_direct_marker_link_never_pass(monkeypatch):
         for a in p["attempts"]
         for g in a["groups"]
     )
+
+
+def test_phase_tags_from_excluded_alignments_are_ignored(tmp_path):
+    import pysam
+
+    from minisv.trio_phase_review import phase_groups
+
+    bam = tmp_path / "phase.bam"
+    with pysam.AlignmentFile(
+        bam, "wb", header={"SQ": [dict(SN="chr1", LN=1000)]}
+    ) as out:
+        for flag, quality, hp in [(1024, 60, 1), (512, 60, 1), (0, 5, 1), (0, 60, 2)]:
+            read = pysam.AlignedSegment()
+            read.query_name = "one"
+            read.reference_id = 0
+            read.reference_start = 0
+            read.query_sequence = "A" * 800
+            read.cigarstring = "800M"
+            read.mapping_quality = quality
+            read.flag = flag
+            read.set_tag("HP", hp)
+            read.set_tag("PS", 10)
+            out.write(read)
+    pysam.index(str(bam))
+    _, groups, _ = phase_groups(bam, "chr1", 100, 500)
+    assert list(groups) == [(10, 2)]

@@ -195,14 +195,20 @@ def test_standalone_manifest_preserves_provenance_and_masks(tmp_path):
         run_manifest(manifest, tmp_path / "result", 1)
 
 
-def test_preparation_keeps_reciprocal_mate_identity(tmp_path):
+@pytest.mark.parametrize("split", [True, False])
+def test_preparation_keeps_reciprocal_mate_identity(tmp_path, split):
     from minisv.trio_prepare import prepare_candidates
 
     a = fields("BND", "N[chr2:2000[", ";MATEID=v2;RNAMES=r1,r2")
     b = fields("BND", "]chr1:1000]N", ";MATEID=v1;RNAMES=r1,r2", 2000, "chr2", "v2")
     source = tmp_path / "pairs.vcf"
     source.write_text("\n".join("\t".join(f) for f in (a, b)) + "\n")
-    combined = prepare_candidates(dict(candidate_vcfs=[str(source)]), {}, tmp_path)
+    paths = [source]
+    if split:
+        paths.append(tmp_path / "other.vcf")
+        for path, row in zip(paths, [a, b]):
+            path.write_text("\t".join(row) + "\n")
+    combined = prepare_candidates(dict(candidate_vcfs=paths), {}, tmp_path)
     records = [
         dict(
             sample="kid", source=combined, id=line.split("\t")[2], original_record=line
@@ -211,7 +217,10 @@ def test_preparation_keeps_reciprocal_mate_identity(tmp_path):
         if not line.startswith("#")
     ]
     events, unresolved = structural_events(records, "family")
-    assert len(events) == 1 and not unresolved and not events[0]["audit_flags"]
+    assert len(events) == 1 and not unresolved
+    assert ("BND_MATE_LINK_UNRESOLVED" in events[0]["audit_flags"]) == split
+    if not split:
+        assert not events[0]["audit_flags"]
 
 
 def test_bnd_type_inferred_from_brackets():
