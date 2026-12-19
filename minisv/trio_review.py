@@ -4,6 +4,7 @@ from collections import Counter
 import edlib
 import pysam
 
+from .trio_finalize import INCOMPLETE_PARENT, classify
 from .trio_locus import query_interval
 
 
@@ -106,7 +107,18 @@ def review(local, events, reference, bams, rate=0.08):
                     Counter("reverse" if r["reverse"] else "forward" for r in specific)
                 ),
             )
-        flags = []
+        flags = list(event.get("audit_flags", []))
+        initial = classify(
+            local,
+            key,
+            event["delta"],
+            rate,
+            minimum=event.get("minimum_variant_length", 50),
+        )
+        if initial["incomplete_parents"]:
+            flags.append(INCOMPLETE_PARENT)
+        if set(initial["reasons"]) - {INCOMPLETE_PARENT}:
+            flags.append("LOCAL_RULE_NOT_PASSED")
         if supports["F"]["target"] or supports["M"]["target"]:
             flags.append("PARENT_TARGET_AFTER_FLANK_RECHECK")
         if supports["C"]["specific"] < 3:
@@ -128,6 +140,7 @@ def review(local, events, reference, bams, rate=0.08):
         output.append(
             dict(
                 event,
+                local_recheck=initial,
                 flank_recheck=supports,
                 parent_allele_coverage=coverage,
                 audit_flags=flags,
@@ -150,8 +163,15 @@ def assign_tiers(events):
         )
         if event["same_sequence_siblings"]:
             event["audit_flags"].append("EXACT_TARGET_ALLELE_SHARED_WITH_SIBLING")
-        event["audit_flags"] = sorted(set(event["audit_flags"]))
         flags = set(event["audit_flags"])
+        check = event.get("local_recheck", {})
+        if check.get("incomplete_parents"):
+            flags.add(INCOMPLETE_PARENT)
+        elif not flags and check.get("incomplete_parents") != []:
+            # Legacy tier records lack proof that two copies were checked.
+            flags.add("CONFIDENCE_EVIDENCE_INCOMPLETE")
+        if not flags and check.get("status") != "RULE_PASS":
+            flags.add("CONFIDENCE_EVIDENCE_INCOMPLETE")
         if not flags:
             tier = "HIGH_CONFIDENCE_CANDIDATE"
         elif flags & {
@@ -159,9 +179,12 @@ def assign_tiers(events):
             "PARENT_ALLELE_COVERAGE_UNRESOLVED",
             "PARENT_FLANK_DEPTH_LT_MIN",
             "PLOIDY_NOT_VALIDATED",
+            "LOCAL_RULE_NOT_PASSED",
+            "CONFIDENCE_EVIDENCE_INCOMPLETE",
         }:
             tier = "INSUFFICIENT_OR_CONFLICTING_EVIDENCE"
         else:
             tier = "REVIEW_REQUIRED"
+        event["audit_flags"] = sorted(flags)
         event["tier"] = tier
     return events

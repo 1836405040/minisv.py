@@ -93,4 +93,23 @@ Duplicate and QC-failed alignments cannot supply locus support.
 
 Branch: `feature/03-local-alleles`. Depends on `feature/02-read-locus`.
 
+### Incomplete parental genotypes
+
+Both parents need two called GT copies, consistent AL lengths and all
+corresponding sequence models to pass local review. A homozygous call
+such as `1/1:100,100` has two copies but one distinct sequence for read
+counting. Depth on the observed copy of `1/.:100` cannot exclude inheritance
+from the missing copy. Only observed alleles enter diagnostic comparisons.
+
+Such events carry `INCOMPLETE_PARENT_GENOTYPE` and the affected roles
+(`F`, `M`) in `incomplete_parents`. They remain in `all_local_events.jsonl`
+as `REVIEW` and require review even with strong read support. Other conflicts
+may further lower the tier. Without any possible transmission the sweep
+records a locus warning in `provenance.json` instead of inventing an event.
+Regenerate caches lacking parental GT or indexed allele records before
+interpreting high-confidence calls.
+
+Run `python -m pytest tests/test_trio_parent_genotypes.py -q` to compare
+the indexed +60 bp example against its complete homozygous control.
+
 Modules: `trio_local.py`, `trio_finalize.py`, `trio_review.py`.
